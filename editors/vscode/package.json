@@ -1,0 +1,23 @@
+{
+  "name": "kahn",
+  "displayName": "Kahn",
+  "description": "Syntax highlighting for Kahn .kh files",
+  "version": "0.0.1",
+  "publisher": "local",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kahn",
+        "aliases": ["Kahn"],
+        "extensions": [".kh"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "kahn", "scopeName": "source.kahn", "path": "./syntaxes/kahn.tmLanguage.json" }
+    ]
+  }
+}

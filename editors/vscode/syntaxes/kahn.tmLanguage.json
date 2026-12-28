@@ -1,0 +1,14 @@
+{
+  "name": "Kahn",
+  "scopeName": "source.kahn",
+  "patterns": [
+    { "name": "comment.line.number-sign.kahn", "match": "^\\s*#.*$" },
+    { "name": "string.quoted.double.kahn", "match": "\"[^\"]*\"" },
+    { "name": "entity.name.type.kahn", "match": "\\bentity\\.[a-z]+(-[a-z]+)*" },
+    { "name": "keyword.control.kahn", "match": "^\\s*(when|check|then|otherwise|deleting)\\b" },
+    { "name": "storage.type.kahn", "match": "(?<=\\bas )(text|number|decimal|date|yes-no|email)(?![\\w-])" },
+    { "name": "storage.modifier.kahn", "match": "\\b(unique|with|at most|at least|may)\\b" },
+    { "name": "keyword.other.kahn", "match": "\\b(one|the|has|have|many|no|as|and|is|its|blocked by|unlinks|deletes|created|updated|deleted|add|remove|to|from|fail)\\b" },
+    { "name": "constant.numeric.kahn", "match": "\\b\\d+\\b" }
+  ]
+}

@@ -1,0 +1,2 @@
+one entity.user has name with at most 100 characters, unique email as email
+one entity.user may have one entity.organization
