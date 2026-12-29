@@ -1,0 +1,76 @@
+package parser
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestEntityWording(t *testing.T) {
+	src := `# metadata
+--plural=staff
+
+one entity.member has
+    name with at most 100 characters,
+    unique email as email
+one entity.member may have one entity.team
+one entity.member may have many entity.tasks
+one entity.member has many entity.badges
+one entity.member authenticates with email and password`
+
+	f, err := Parse("member.entity.kh", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Plural != "staff" || f.SignIn == nil || f.SignIn.Field != "email" || len(f.Fields) != 2 {
+		t.Fatalf("got %+v", f)
+	}
+	r := f.Relations
+	if len(r) != 3 || !r[0].Optional || !r[1].Many || !r[1].Optional || !r[2].Many || r[2].Optional {
+		t.Errorf("relations: got %+v", r)
+	}
+}
+
+func TestWrappedFieldsLimitsAndDeletes(t *testing.T) {
+	src := `# a comment
+one entity.user may have
+  nickname with at least 2 and at most 30 characters,
+  birthday as date
+deleting one entity.user unlinks its entity.posts`
+
+	f, err := Parse("user.entity.kh", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Fields) != 2 || *f.Fields[0].AtLeast != 2 || *f.Fields[0].AtMost != 30 ||
+		!f.Fields[1].Optional || f.Fields[1].Line != 4 {
+		t.Errorf("fields: got %+v", f.Fields)
+	}
+	if len(f.Deletes) != 1 || f.Deletes[0].Action != "unlink" {
+		t.Errorf("deletes: got %+v", f.Deletes)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	cases := map[string]string{
+		"a entity.user has name":                    `1:1: expected "one"`,
+		"one entity.team has name":                  "1:5: this file can only define entity.user",
+		"one entity.user owns name":                 `expected "has" or "may have"`,
+		"one entity.user has name\n--plural=people": "at the top",
+		"one entity.user has age as integer":        "expected a type",
+		"one entity.user has name of 3":             "unexpected words",
+		"one entity.user has name,":                 "expected a field name",
+		"one entity.user has name with at most 5":   `expected "characters"`,
+		"one entity.user has id":                    "expected a field name",
+	}
+	for src, want := range cases {
+		_, err := Parse("user.entity.kh", src)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", src, err, want)
+		}
+	}
+
+	_, err := Parse("user.entity.kh", "bad\nworse")
+	if err == nil || strings.Count(err.Error(), "\n") != 1 {
+		t.Errorf("want two errors, got %v", err)
+	}
+}

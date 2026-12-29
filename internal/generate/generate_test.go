@@ -1,0 +1,74 @@
+package generate
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"kahn/internal/model"
+	"kahn/internal/parser"
+)
+
+// The output for the kanban files must match the saved files exactly.
+// After a wanted change, rebuild testdata/kanban/expected with "kahn build".
+func TestKanban(t *testing.T) {
+	dir := "testdata/kanban"
+	read := func(name string) string {
+		src, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(src)
+	}
+	var parsed []*parser.File
+	for _, name := range []string{"user.entity.kh", "team.entity.kh"} {
+		f, err := parser.Parse(name, read(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed = append(parsed, f)
+	}
+	var scenarios []*parser.Scenario
+	for _, name := range []string{"create-user.scenario.kh", "create-team.scenario.kh"} {
+		s, err := parser.ParseScenario(name, read(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		scenarios = append(scenarios, s)
+	}
+	m, _, err := model.Build(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddScenarios(scenarios); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Files(m, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expected := os.DirFS(filepath.Join(dir, "expected"))
+	count := 0
+	err = fs.WalkDir(expected, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == ".DS_Store" {
+			return err
+		}
+		count++
+		want, err := fs.ReadFile(expected, path)
+		if err != nil {
+			return err
+		}
+		if string(got[path]) != string(want) {
+			t.Errorf("%s differs.\n--- got\n%s\n--- want\n%s", path, got[path], want)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != len(got) {
+		t.Errorf("generated %d files, expected %d", len(got), count)
+	}
+}

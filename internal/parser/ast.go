@@ -1,0 +1,45 @@
+// Package parser reads Kahn entity files.
+package parser
+
+// File is one parsed entity file.
+type File struct {
+	Path      string
+	Entity    string // taken from the file name
+	Plural    string // from --plural, or empty
+	SignIn    *SignIn
+	Fields    []Field
+	Relations []Relation
+	Deletes   []DeleteRule
+}
+
+// Field is one value an entity holds.
+type Field struct {
+	Name     string
+	Type     string // "text" when no type is given
+	Optional bool
+	Unique   bool
+	AtLeast  *int
+	AtMost   *int
+	Line     int
+}
+
+// Relation links this entity to another one.
+type Relation struct {
+	Target   string // plural when Many is true, as written
+	Many     bool
+	Optional bool
+	Line     int
+}
+
+// SignIn lets records of this entity log in.
+type SignIn struct {
+	Field string // the field typed next to the password
+	Line  int
+}
+
+// DeleteRule says what happens to related records on delete.
+type DeleteRule struct {
+	Action string // "block", "unlink" or "delete"
+	Target string // plural, as written
+	Line   int
+}

@@ -1,0 +1,10 @@
+create one entity.user with email, name, password
+
+# when is used to when we need to listen and respond to another event
+# email and name come from the post body. They're named identical to the entity so we can omit '='
+# However, if name was passed in as userName in the body for instance then we would write like:
+# with email, name=userName
+# that being said we're defining what the API will accept so there's hardly any reason to worry about above
+
+
+

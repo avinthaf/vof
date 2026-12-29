@@ -1,0 +1,10 @@
+check current entity.user has no entity.team
+then create one entity.team with name
+then add current entity.user to entity.team
+otherwise fail with "User is already in a team."
+
+# Create a new team then update entity.user.team_id
+# The compiler sees add, sees that the relationship is user.team_id -> team.id and figures out what to add to which field
+
+
+

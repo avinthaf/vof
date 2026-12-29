@@ -1,0 +1,28 @@
+# singular plural
+# Only words the simple rules get wrong belong here.
+analysis analyses
+cactus cacti
+child children
+criterion criteria
+datum data
+fish fish
+foot feet
+goose geese
+half halves
+hero heroes
+knife knives
+leaf leaves
+life lives
+man men
+matrix matrices
+mouse mice
+person people
+phenomenon phenomena
+potato potatoes
+quiz quizzes
+series series
+sheep sheep
+shelf shelves
+species species
+tooth teeth
+woman women

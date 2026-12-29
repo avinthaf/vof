@@ -1,0 +1,319 @@
+package parser
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const suffix = ".entity.kh"
+
+var (
+	namePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	types       = []string{"text", "number", "decimal", "date", "yes-no", "email"}
+	reserved    = []string{"one", "the", "has", "have", "may", "many", "unique",
+		"as", "with", "at", "and", "no", "its", "id", "authenticates"}
+)
+
+// Parse reads one entity file. It reports every bad sentence, not just the first.
+func Parse(path, src string) (*File, error) {
+	name, ok := strings.CutSuffix(filepath.Base(path), suffix)
+	if !ok || !namePattern.MatchString(name) {
+		return nil, fmt.Errorf("%s: file name must look like user%s", path, suffix)
+	}
+
+	file := &File{Path: path, Entity: name}
+	var errs []error
+	for _, s := range sentences(src) {
+		p := &sentence{path: path, tokens: s, file: file}
+		if err := p.parse(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return file, errors.Join(errs...)
+}
+
+// sentence walks the tokens of one sentence.
+type sentence struct {
+	path   string
+	tokens []token
+	pos    int
+	file   *File
+}
+
+func (p *sentence) parse() error {
+	if p.accept("--plural") {
+		return p.plural()
+	}
+	if p.accept("deleting") {
+		return p.deleteRule()
+	}
+	if err := p.expect("one"); err != nil {
+		return err
+	}
+	if err := p.subject(); err != nil {
+		return err
+	}
+
+	line := p.tokens[0].line
+	if p.accept("authenticates") {
+		return p.signIn(line)
+	}
+	optional := p.accept("may", "have")
+	if !optional && !p.accept("has") {
+		return p.fail(`expected "has" or "may have"`)
+	}
+
+	if p.accept("many") {
+		target, err := p.entity()
+		if err != nil {
+			return err
+		}
+		p.file.Relations = append(p.file.Relations, Relation{Target: target, Many: true, Optional: optional, Line: line})
+		return p.end()
+	}
+	if p.accept("one") {
+		target, err := p.entity()
+		if err != nil {
+			return err
+		}
+		p.file.Relations = append(p.file.Relations, Relation{Target: target, Optional: optional, Line: line})
+		return p.end()
+	}
+	return p.fields(optional)
+}
+
+// plural reads: --plural=<word>
+func (p *sentence) plural() error {
+	f := p.file
+	if f.Plural != "" || f.SignIn != nil || len(f.Fields)+len(f.Relations)+len(f.Deletes) > 0 {
+		p.pos--
+		return p.fail("--plural goes once, at the top of the file")
+	}
+	if err := p.expect("="); err != nil {
+		return err
+	}
+	if !namePattern.MatchString(p.peek()) {
+		return p.fail("expected a plural name")
+	}
+	f.Plural = p.peek()
+	p.pos++
+	return p.end()
+}
+
+// signIn reads: authenticates with <field> and password
+func (p *sentence) signIn(line int) error {
+	if err := p.expect("with"); err != nil {
+		return err
+	}
+	name := p.peek()
+	if !namePattern.MatchString(name) || slices.Contains(reserved, name) {
+		return p.fail("expected a field name")
+	}
+	p.pos++
+	for _, word := range []string{"and", "password"} {
+		if err := p.expect(word); err != nil {
+			return err
+		}
+	}
+	if p.file.SignIn != nil {
+		return p.fail("sign-in is already stated")
+	}
+	p.file.SignIn = &SignIn{Field: name, Line: line}
+	return p.end()
+}
+
+// subject checks that the sentence is about this file's entity.
+func (p *sentence) subject() error {
+	name, err := p.entity()
+	if err != nil {
+		return err
+	}
+	if name != p.file.Entity {
+		p.pos--
+		return p.fail("this file can only define entity." + p.file.Entity)
+	}
+	return nil
+}
+
+func (p *sentence) deleteRule() error {
+	if err := p.expect("one"); err != nil {
+		return err
+	}
+	if err := p.subject(); err != nil {
+		return err
+	}
+
+	rule := DeleteRule{Line: p.tokens[0].line}
+	switch {
+	case p.accept("is", "blocked", "by"):
+		rule.Action = "block"
+	case p.accept("unlinks"):
+		rule.Action = "unlink"
+	case p.accept("deletes"):
+		rule.Action = "delete"
+	default:
+		return p.fail(`expected "is blocked by", "unlinks" or "deletes"`)
+	}
+
+	if err := p.expect("its"); err != nil {
+		return err
+	}
+	target, err := p.entity()
+	if err != nil {
+		return err
+	}
+	rule.Target = target
+	p.file.Deletes = append(p.file.Deletes, rule)
+	return p.end()
+}
+
+// fields reads a comma-separated field list.
+// Nothing is kept unless the whole sentence is valid.
+func (p *sentence) fields(optional bool) error {
+	var fields []Field
+	for {
+		f, err := p.field(optional)
+		if err != nil {
+			return err
+		}
+		fields = append(fields, f)
+		if !p.accept(",") {
+			break
+		}
+	}
+	if err := p.end(); err != nil {
+		return err
+	}
+	p.file.Fields = append(p.file.Fields, fields...)
+	return nil
+}
+
+// field reads: [unique] <name> [as <type>] [with <limit> [and <limit>]]
+func (p *sentence) field(optional bool) (Field, error) {
+	f := Field{Type: "text", Optional: optional, Unique: p.accept("unique")}
+
+	name := p.peek()
+	if !namePattern.MatchString(name) || slices.Contains(reserved, name) {
+		return f, p.fail("expected a field name")
+	}
+	f.Name, f.Line = name, p.tokens[p.pos].line
+	p.pos++
+
+	if p.accept("as") {
+		if !slices.Contains(types, p.peek()) {
+			return f, p.fail("expected a type: " + strings.Join(types, ", "))
+		}
+		f.Type = p.peek()
+		p.pos++
+	}
+
+	if p.accept("with") {
+		if f.Type != "text" && f.Type != "email" {
+			p.pos--
+			return f, p.fail("limits only work on text and email fields so far")
+		}
+		for {
+			if err := p.limit(&f); err != nil {
+				return f, err
+			}
+			// Two limits can share one "characters" at the end.
+			counted := p.accept("characters")
+			if p.accept("and") {
+				continue
+			}
+			if !counted {
+				return f, p.fail(`expected "characters"`)
+			}
+			break
+		}
+	}
+	return f, nil
+}
+
+// limit reads: at most|least <number>
+func (p *sentence) limit(f *Field) error {
+	var target **int
+	switch {
+	case p.accept("at", "most"):
+		target = &f.AtMost
+	case p.accept("at", "least"):
+		target = &f.AtLeast
+	default:
+		return p.fail(`expected "at most" or "at least"`)
+	}
+	if *target != nil {
+		return p.fail("this limit is already set")
+	}
+
+	n, err := strconv.Atoi(p.peek())
+	if err != nil || n < 1 {
+		return p.fail("expected a number above zero")
+	}
+	p.pos++
+	*target = &n
+
+	if f.AtLeast != nil && f.AtMost != nil && *f.AtLeast > *f.AtMost {
+		return p.fail(`"at least" is larger than "at most"`)
+	}
+	return nil
+}
+
+// entity reads entity.<name> and returns the name.
+func (p *sentence) entity() (string, error) {
+	name, ok := strings.CutPrefix(p.peek(), "entity.")
+	if !ok || !namePattern.MatchString(name) {
+		return "", p.fail("expected entity.<name>")
+	}
+	p.pos++
+	return name, nil
+}
+
+func (p *sentence) peek() string {
+	if p.pos < len(p.tokens) {
+		return p.tokens[p.pos].text
+	}
+	return ""
+}
+
+// accept moves past the words only if all of them come next.
+func (p *sentence) accept(words ...string) bool {
+	if p.pos+len(words) > len(p.tokens) {
+		return false
+	}
+	for i, w := range words {
+		if p.tokens[p.pos+i].text != w {
+			return false
+		}
+	}
+	p.pos += len(words)
+	return true
+}
+
+func (p *sentence) expect(word string) error {
+	if !p.accept(word) {
+		return p.fail(fmt.Sprintf("expected %q", word))
+	}
+	return nil
+}
+
+func (p *sentence) end() error {
+	if p.pos < len(p.tokens) {
+		return p.fail("unexpected words at the end")
+	}
+	return nil
+}
+
+// fail points at the current token, or just past the last one.
+func (p *sentence) fail(message string) error {
+	if p.pos < len(p.tokens) {
+		t := p.tokens[p.pos]
+		return fmt.Errorf("%s:%d:%d: %s, found %q", p.path, t.line, t.col, message, t.text)
+	}
+	t := p.tokens[len(p.tokens)-1]
+	return fmt.Errorf("%s:%d:%d: %s", p.path, t.line, t.col+len([]rune(t.text)), message)
+}

@@ -1,2 +1,0 @@
-one entity.organization has name with at most 100 characters
-one entity.organization has many entity.users

@@ -1,0 +1,9 @@
+# metadata
+--plural=teams
+
+one entity.team has name with at most 100 characters
+one entity.team has many entity.users
+
+# compiler should not create an fields pointing to entity.users
+# it should figure out that the reference is in this direction only: user.team_id -> team.id
+

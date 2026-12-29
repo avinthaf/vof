@@ -2,7 +2,7 @@
 
 package domain
 
-type Organization struct {
+type Team struct {
 	ID   int64
 	Name string
 }

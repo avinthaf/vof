@@ -7,7 +7,7 @@
       "request": "launch",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}/editors/vscode",
-        "${workspaceFolder}/examples/users-and-organizations"
+        "${workspaceFolder}/sandbox/kanban"
       ]
     }
   ]

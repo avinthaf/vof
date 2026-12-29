@@ -22,7 +22,7 @@ Items marked **(proposed)** are not agreed yet.
 
 An entity file defines only the entity in its name. `user.entity.kh` defines `entity.user`.
 
-Names use lowercase words joined by hyphens, such as `join-organization`.
+Names use lowercase words joined by hyphens, such as `create-team`.
 
 A line starting with `#` is a comment **(proposed)**.
 
@@ -33,15 +33,19 @@ A line starting with `#` is a comment **(proposed)**.
 | `entity.` | marks the name of an entity |
 | `one` | introduces something |
 | `the` | refers back to something already introduced |
-| `has` | required |
-| `may have` | optional |
+| `has` | required; with `many`, at least one |
+| `may have` | optional; with `many`, zero or more |
 | `many` | a collection |
 | `unique` | no two records share this value |
 | `no` | none exists |
 | `check` | reads data and tests it |
-| `when` | the action that starts the scenario |
-| `then` | what changes |
+| `create`, `update`, `delete` | changes one record |
+| `add`, `remove` | links or unlinks two records |
+| `then` | an action that follows an earlier line |
 | `otherwise` | what happens when a check fails |
+| `current` | the signed-in record that sent the request |
+| `authenticates` | records of this entity can sign in |
+| `when` | reacts to another event (not designed yet) |
 
 Write an entity name as singular after `one` and `the`. Write it as plural after `many`.
 
@@ -52,9 +56,37 @@ Write an entity name as singular after `one` and `the`. Write it as plural after
 ```
 one entity.<name> [has | may have] <field> [, <field>]
 one entity.<name> [has | may have] one entity.<other>
-one entity.<name> has many entity.<others>
+one entity.<name> [has | may have] many entity.<others>
+--plural=<word>
+one entity.<name> authenticates with <field> and password
 deleting one entity.<name> [is blocked by | unlinks | deletes] its entity.<others>
 ```
+
+### Plurals
+
+The compiler works out each plural, such as `users` from `user`.
+
+It keeps a list of irregular plurals in a file, built into `kahn`.
+
+```
+criterion  criteria
+cactus     cacti
+person     people
+```
+
+Simple rules handle every other word. When the guess is wrong, state the plural:
+
+```
+--plural=criteria
+
+one entity.criterion has name with at most 100 characters
+```
+
+`--plural` goes at the top of the entity file **(proposed)**. It beats the list and the rules.
+
+There is no `--single`. The singular name comes from the filename.
+
+A project keeps the plurals it was first built with **(proposed)**. A longer list never renames a table.
 
 ### Fields
 
@@ -82,7 +114,7 @@ one entity.user has name with at most 100 characters, unique email as email
 
 A comma only separates fields. Two limits on one field join with `and`.
 
-A long line can wrap after a comma **(proposed)**.
+A long line can wrap after a comma, `has` or `may have` **(proposed)**.
 
 A change between `has` and `may have` needs a new sentence.
 
@@ -137,11 +169,58 @@ Either entity can state the relationship. The compiler merges both sides.
 |---|---|
 | A `has one` B | required foreign key on A |
 | A `may have one` B | optional foreign key on A |
-| B `has many` A, plus either line above | one-to-many |
-| B `has many` A only | optional foreign key on A, with a warning **(proposed)** |
-| A `has many` B and B `has many` A | many-to-many |
+| B has or may have many A, plus either line above | one-to-many |
+| B has or may have many A, with nothing on A | optional foreign key on A, with a warning **(proposed)** |
+| A and B each have or may have many of the other | many-to-many |
 
 Version 0.1 rejects one-to-one and self-referencing relationships **(proposed)**.
+
+### `has many` and `may have many`
+
+| Wording | Meaning |
+|---|---|
+| `one entity.team has many entity.users` | at least one user, enforced |
+| `one entity.team may have many entity.users` | zero or more users |
+
+`has many` is checked when the whole request finishes, not after each line.
+
+So a new team can be empty between `create` and `add`. Nothing else sees it.
+
+A scenario that creates a team must also add a user. Otherwise the build fails.
+
+A request that would leave a team with no users fails **(proposed)**.
+
+### Authentication
+
+```
+one entity.user authenticates with email and password
+```
+
+This sentence turns on sign-in for the entity. The compiler generates login and logout.
+
+`password` is not a field you declare. Only a hash of it is stored **(proposed)**.
+
+A password needs 8 characters or more, and at most 72 bytes **(proposed)**.
+
+Login is `POST /login`, and logout is `POST /logout` **(proposed)**.
+
+A session lasts 30 days **(proposed)**.
+
+The other field must be `unique`, so it finds one record **(proposed)**.
+
+#### Sessions
+
+Sessions live on the server, in PostgreSQL. The browser holds a random token in a cookie.
+
+The database stores only a hash of the token **(proposed)**. The cookie is `HttpOnly` and `Secure` **(proposed)**.
+
+Logging out deletes the session, so it stops working at once.
+
+Requests sent by other websites are refused with `403` **(proposed)**.
+
+Built-in middleware finds the signed-in record. Scenarios don't describe any of this.
+
+A request that needs sign-in, without a session, returns `401` **(proposed)**.
 
 ### Delete behaviour
 
@@ -161,62 +240,105 @@ Blocking is the default for one-to-many relationships.
 
 Using `unlinks` on a required relationship is a build error.
 
+A `has many` side always has records, so blocking means it can never be deleted.
+
+To allow deleting it, use `unlinks` or `deletes`:
+
+```
+deleting one entity.team unlinks its entity.users
+```
+
 In many-to-many, deleting either side removes only the links.
 
 ## 5. Scenario files
 
+A scenario says what one request does. Its lines run from top to bottom.
+
 ### Sentence patterns
 
 ```
-when one entity.<a> <verb> one entity.<b>
-when one entity.<a> is [created | updated]
-  [with <fields>]
-when one entity.<a> is deleted
-check the entity.<a> has [no | one] entity.<b>
-then [add | remove] the entity.<a> [to | from] the entity.<b>
+check current entity.<a> has [no | one] entity.<b>
+[then] create one entity.<a> [with <fields>]
+[then] update one entity.<a> [with <fields>]
+[then] delete one entity.<a>
+[then] [add | remove] current entity.<a> [to | from] entity.<b>
 otherwise fail with "<message>"
 ```
 
-Lines appear in this order: `when`, `check`, `then`, `otherwise`.
+Lines appear in this order: `check`, actions, `otherwise`.
+
+The first line has no `then`. Every action after another line starts with `then`.
 
 `check` and `otherwise` are optional. They must appear together **(proposed)**.
 
-The file name becomes the method name. The first entity in the `when` line owns the method.
+Requests don't use `when`. It is reserved for reacting to other events.
 
-### `one` and `the`
+The file name becomes the method name.
 
-The first mention of an entity in a scenario uses `one`. Later mentions use `the`.
+The entity in the first action line owns the method **(proposed)**.
 
-The `when` line comes first, so it introduces entities with `one`.
+The whole scenario runs in one transaction **(proposed)**. Any failure undoes every change.
 
-Using `the` before `one` is an error.
+A failed `check` returns `409 Conflict` with the message **(proposed)**.
 
-### Scenarios cannot create things
+### Naming records
+
+`one` introduces a new record. After that, `entity.team` means the same record.
+
+`the entity.team` also works **(proposed)**.
+
+After `no`, `entity.team` means any team. It doesn't need introducing.
+
+`current entity.user` is whoever sent the request. Using it means the request needs sign-in.
+
+Only an entity that `authenticates` can be `current`.
+
+### Scenarios cannot create definitions
 
 A scenario can only use entities and relationships from entity files.
 
 A missing one is an error. The error suggests the line or file to add.
 
-### Creating an entity
+### Creating a record
+
+`create-user.scenario.kh`
 
 ```
-when one entity.user is created
-  with name, email and entity.organization
+create one entity.user with email, name, password
 ```
 
 `with` lists the fields the caller sends. Without it, every field is accepted.
 
 Leaving a required field out of `with` is a build error. Callers never send `Id`.
 
-The compiler generates a request record, such as `CreateUserRequest`, and saves the entity.
+An entity that `authenticates` needs `password` in the list.
 
-### Updating an entity
-
-`change-email.scenario.kh`
+#### Renaming an input
 
 ```
-when one entity.user is updated
-  with email
+create one entity.user with email, name=userName, password
+```
+
+The field goes on the left. The key the caller sends goes on the right.
+
+Here the app reads `userName` and saves it as `name`. Error messages say `userName`.
+
+The compiler generates a request record, such as `CreateUserRequest`, and saves the entity.
+
+### Linking records
+
+`add` uses the relationship from the entity files.
+
+Here `user` may have one `team`. So `add` sets the user's `team_id`.
+
+```
+then add current entity.user to entity.team
+```
+
+### Updating a record **(proposed)**
+
+```
+update one entity.user with email
 ```
 
 `with` lists the fields the caller can change. Without it, every field is accepted.
@@ -225,24 +347,25 @@ Fields left out of `with` keep their values. The caller says which record by its
 
 The compiler checks that the record exists. It also applies the entity file's rules.
 
-A record never counts as a duplicate of itself. A missing record returns `404 Not Found` **(proposed)**.
+A record never counts as a duplicate of itself. A missing record returns `404 Not Found`.
 
-### Deleting an entity
+### Deleting a record **(proposed)**
 
 ```
-when one entity.organization is deleted
+delete one entity.team
 ```
 
 The caller says which record by its `Id`. The compiler checks that it exists.
 
-The entity file decides what happens to related records. A blocked delete returns `409 Conflict` **(proposed)**.
+The entity file decides what happens to related records. A blocked delete returns `409 Conflict`.
 
 ### Where checks run
 
 | Check | Layer |
 |---|---|
+| missing or invalid session | Presentation |
 | missing data, wrong type, format or limit | Presentation |
-| value already used, related record missing | Service |
+| `check` lines, value already used, related record missing | Service |
 | final guard against duplicates | Database |
 
 ## 6. Example
@@ -250,24 +373,27 @@ The entity file decides what happens to related records. A blocked delete return
 `user.entity.kh`
 
 ```
-one entity.user has name with at most 100 characters, unique email as email
-one entity.user may have one entity.organization
+one entity.user has
+    name with at most 100 characters,
+    unique email as email
+one entity.user may have one entity.team
+one entity.user authenticates with email and password
 ```
 
-`organization.entity.kh`
+`team.entity.kh`
 
 ```
-one entity.organization has name with at most 100 characters
-one entity.organization has many entity.users
+one entity.team has name with at most 100 characters
+one entity.team has many entity.users
 ```
 
-`join-organization.scenario.kh`
+`create-team.scenario.kh`
 
 ```
-when one entity.user joins one entity.organization
-check the entity.user has no entity.organization
-then add the entity.user to the entity.organization
-otherwise fail with "User already has an organization"
+check current entity.user has no entity.team
+then create one entity.team with name
+then add current entity.user to entity.team
+otherwise fail with "User is already in a team."
 ```
 
 ## 7. Generated layers
@@ -278,11 +404,11 @@ Presentation → Service → DAC ← DAL → Database
 
 | Layer | Folder | For the example |
 |---|---|---|
-| Presentation | `internal/handler` | `POST /users/{userID}/join-organization` |
-| Service | `internal/service` | `UserService.JoinOrganization` |
-| DAC (Data Access Contract) | `internal/dac` | `dac.UserStore`, `dac.OrganizationStore` |
-| DAL (Data Access Layer) | `internal/dal` | `dal.UserStore`, `dal.OrganizationStore` |
-| Database | `db/migrations` | `users`, `organizations` |
+| Presentation | `internal/handler` | `POST /teams` |
+| Service | `internal/service` | `TeamService.CreateTeam` |
+| DAC (Data Access Contract) | `internal/dac` | `dac.UserStore`, `dac.TeamStore` |
+| DAL (Data Access Layer) | `internal/dal` | `dal.UserStore`, `dal.TeamStore` |
+| Database | `db/migrations` | `users`, `teams` |
 
 Entities live in `internal/domain`. The program starts in `cmd/app`.
 
@@ -307,10 +433,34 @@ A scenario adds the DAC, DAL, service and handler code it needs.
 - Pass a `context.Context` as the first argument of data and service methods.
 - Return an `error` for a failed check.
 - Use `net/http` for endpoints **(proposed)**.
-- Use `pgx` and `sqlc` for data access **(proposed)**.
+- Use `pgx` for data access. Kahn writes the queries itself **(proposed)**.
 - Use `goose` for migrations, embedded in the binary **(proposed)**.
+- `app migrate` applies migrations. Starting the app never does **(proposed)**.
+- A missing related record returns `422` **(proposed)**.
 
 ## 9. Build
+
+`kahn check` reports errors without writing files.
+
+`kahn build -out <folder>` writes elsewhere. The default is the project folder.
+
+Build removes generated files that are no longer needed. Run `go mod tidy` afterwards.
+
+The compiler builds `check`, `create`, `add`, `otherwise` and sign-in.
+
+It does not build these yet:
+
+- `update`, `delete` and `remove`
+- moving a record that is already linked
+- filling a many-to-many link
+
+For now, a scenario needs exactly one `create` line and at most one `check`.
+
+Only one entity can authenticate. Each entity can have one create scenario.
+
+`add` needs a matching `check ... has no` line.
+
+Steps 6 and 7 below are not built either.
 
 `kahn build` does this:
 
@@ -336,8 +486,11 @@ The build never changes a database. You review and apply migrations yourself **(
 | Unknown entity or relationship | error |
 | Entity file defines a different entity | error |
 | Two lines contradict each other | error |
-| `the` used for an entity not yet introduced | error |
+| An entity used before it is introduced | error |
+| `current` used on an entity that doesn't `authenticate` | error |
+| `password` missing when creating an entity that authenticates | error |
 | `unlinks` used on a required relationship | error |
+| A scenario creates a `has many` record and adds nothing to it | error |
 | Unique `text` field with no `at most` limit | error |
 | Relationship stated from the `many` side only | warning |
 
@@ -354,3 +507,6 @@ The editor will suggest entities after `entity.`. It will offer to create missin
 - How do you rename a field without losing its data?
 - Should a scenario say whether it has an HTTP endpoint?
 - What does `kahn.snapshot.json` contain?
+- How is an event written with `when`?
+- How does a request say which existing record it means, such as a team to join?
+- What happens if `add` finds a link already set and nothing checks it?
