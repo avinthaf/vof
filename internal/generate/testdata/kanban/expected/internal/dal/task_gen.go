@@ -45,6 +45,8 @@ func (s *TaskStore) Create(ctx context.Context, record *domain.Task) error {
 		switch pgErr.ConstraintName {
 		case "tasks_assignee_id_fkey":
 			return domain.Missing("the assignee does not exist")
+		case "tasks_assignee_team_rule":
+			return domain.Conflict("Assignee does not belong to this task's team.")
 		}
 	}
 	return err

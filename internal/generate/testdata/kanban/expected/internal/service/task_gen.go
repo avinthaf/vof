@@ -96,6 +96,16 @@ func (s *TaskService) createTask(ctx context.Context, in CreateTaskInput) (domai
 		}
 	}
 
+	// The row stays locked until saved, so it cannot move meanwhile.
+	if record.AssigneeID != nil {
+		theirs, err := s.users.TeamOf(ctx, *record.AssigneeID)
+		if err != nil {
+			return record, err
+		}
+		if theirs == nil || *theirs != record.TeamID {
+			return record, domain.Conflict("Assignee does not belong to this task's team.")
+		}
+	}
 	if err := s.store.Create(ctx, &record); err != nil {
 		return record, err
 	}

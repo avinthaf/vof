@@ -28,11 +28,16 @@ func Parse(path, src string) (*File, error) {
 
 	file := &File{Path: path, Entity: name}
 	var errs []error
+	pending := &pendingRule{}
 	for _, s := range sentences(src) {
-		p := &sentence{path: path, tokens: s, file: file}
+		p := &sentence{path: path, tokens: s, file: file, rule: pending}
 		if err := p.parse(); err != nil {
 			errs = append(errs, err)
+			*pending = pendingRule{}
 		}
+	}
+	if pending.name != "" || pending.check != nil {
+		errs = append(errs, fmt.Errorf("%s:%d: a rule needs a \"check\" line and an \"otherwise\" line", path, pending.line))
 	}
 	return file, errors.Join(errs...)
 }
@@ -43,9 +48,39 @@ type sentence struct {
 	tokens []token
 	pos    int
 	file   *File
+	rule   *pendingRule
 }
 
+// pendingRule holds a rule until its "otherwise" line arrives.
+type pendingRule struct {
+	name  string
+	check *Rule
+	line  int
+}
+
+var ruleName = regexp.MustCompile(`^\(([^()]+)\)$`)
+
 func (p *sentence) parse() error {
+	if m := ruleName.FindStringSubmatch(p.peek()); m != nil {
+		if p.rule.name != "" || p.rule.check != nil {
+			return p.fail("finish the rule above first")
+		}
+		p.rule.name, p.rule.line = m[1], p.tokens[p.pos].line
+		p.pos++
+		if p.pos == len(p.tokens) {
+			return nil
+		}
+		return p.fail("a rule name goes on its own line")
+	}
+	if p.peek() == "check" {
+		return p.ruleCheck()
+	}
+	if p.peek() == "otherwise" {
+		return p.ruleOtherwise()
+	}
+	if p.rule.name != "" || p.rule.check != nil {
+		return p.fail(`expected the rest of the rule: "check", then "otherwise"`)
+	}
 	if p.accept("--plural") {
 		return p.plural()
 	}
@@ -77,6 +112,60 @@ func (p *sentence) parse() error {
 		return p.end()
 	}
 	return p.items(optional)
+}
+
+// check reads: check <link> belongs to the entity.<other>
+// An indented "otherwise" may follow in the same sentence.
+func (p *sentence) ruleCheck() error {
+	if p.rule.check != nil {
+		return p.fail(`the rule above still needs its "otherwise" line`)
+	}
+	r := &Rule{Name: p.rule.name, Line: p.tokens[p.pos].line}
+	p.pos++
+	r.Link = p.peek()
+	if !namePattern.MatchString(r.Link) || slices.Contains(reserved, r.Link) {
+		return p.fail("expected a link name")
+	}
+	p.pos++
+	for _, word := range []string{"belongs", "to", "the"} {
+		if err := p.expect(word); err != nil {
+			return err
+		}
+	}
+	var err error
+	if r.Other, err = p.entity(); err != nil {
+		return err
+	}
+	p.rule.check, p.rule.line = r, r.Line
+	if p.peek() == "otherwise" {
+		return p.ruleOtherwise()
+	}
+	return p.end()
+}
+
+// otherwise reads: otherwise fail with "<message>"
+func (p *sentence) ruleOtherwise() error {
+	r := p.rule.check
+	if r == nil {
+		return p.fail(`"otherwise" needs a "check" line above it`)
+	}
+	p.pos++
+	for _, word := range []string{"fail", "with"} {
+		if err := p.expect(word); err != nil {
+			return err
+		}
+	}
+	message, ok := p.quoted()
+	if !ok {
+		return p.fail(`expected a message in "quotes"`)
+	}
+	r.Message = message
+	if r.Name == "" {
+		r.Name = fmt.Sprintf("RULE-%03d", len(p.file.Rules)+1)
+	}
+	p.file.Rules = append(p.file.Rules, *r)
+	*p.rule = pendingRule{}
+	return p.end()
 }
 
 // plural reads: --plural=<word>

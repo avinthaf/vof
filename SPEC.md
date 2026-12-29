@@ -332,9 +332,19 @@ Every request that creates or changes the record checks it. Scenarios don't ment
 
 A rule about an empty link is skipped. A task with no assignee passes.
 
-A broken rule returns `409 Conflict` with the message **(proposed)**.
+A broken rule returns `409 Conflict` with the message.
 
-Moving a user can break a rule too. That move is refused while the tasks need them **(proposed)**.
+#### Where a rule is enforced
+
+A rule lives in two places.
+
+The service checks it before saving. It locks the other record until the save ends.
+
+The database keeps it too, as a foreign key over two columns. This is the backstop.
+
+Moving a user can break a rule too. The database refuses that move while tasks need them.
+
+No scenario can move a user yet. So the service doesn't check moves.
 
 #### Rule names
 
@@ -345,6 +355,8 @@ Errors and editor warnings call it `TASK ENTITY RULE-001`.
 Unnamed rules are numbered in order, from `001`, for each entity.
 
 Inserting a rule shifts the numbers of the rules after it.
+
+Both records need exactly one link to the named entity.
 
 ## 5. Scenario files
 
@@ -541,7 +553,8 @@ A failed check about `current entity.user` returns `403 Forbidden`. Other checks
 |---|---|
 | missing or invalid session | Presentation |
 | missing data, wrong type, format or limit | Presentation |
-| `check` lines, rules, value already used, related record missing | Service |
+| `check` lines, value already used, related record missing | Service |
+| rules | Service, with the database as a backstop |
 | final guard against duplicates | Database |
 
 ## 6. Example
@@ -627,7 +640,6 @@ The compiler builds sign-in, `create`, `delete`, `link` and `check`.
 It does not build these yet:
 
 - `update` and `unlink`
-- rules in entity files
 - a delete that could leave a `has many` side empty
 - moving a record that is already linked
 - filling a many-to-many link

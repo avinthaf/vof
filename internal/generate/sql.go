@@ -221,8 +221,43 @@ func migration(m *model.Model) string {
 			up += "\n" + block
 		}
 	}
+	// A rule is a two-column foreign key, so the database keeps it true.
+	// An empty column skips the check.
+	keys := map[string]bool{}
+	var rules strings.Builder
+	for _, e := range sorted {
+		for _, r := range e.Rules {
+			target := byName[r.Link.Target]
+			shared, theirs := snake(r.Shared.Name)+"_id", snake(r.Theirs.Name)+"_id"
+			key := limited(fmt.Sprintf("%s_id_%s_key", snake(target.Plural), theirs))
+			if !keys[key] {
+				keys[key] = true
+				fmt.Fprintf(&rules, "ALTER TABLE %s ADD CONSTRAINT %s UNIQUE (id, %s);\n",
+					ident(target.Plural), key, theirs)
+			}
+			name := ruleConstraint(e, r)
+			fmt.Fprintf(&rules, "-- %s ENTITY %s\nALTER TABLE %s ADD CONSTRAINT %s\n    FOREIGN KEY (%s_id, %s) REFERENCES %s (id, %s);\n",
+				strings.ToUpper(e.Name), r.Name, ident(e.Plural), name,
+				snake(r.Link.Name), shared, ident(target.Plural), theirs)
+			unlinks = append(unlinks, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;\n", ident(e.Plural), name))
+		}
+	}
+	if rules.Len() > 0 {
+		up += "\n" + rules.String()
+	}
+
 	slices.Reverse(drops)
 	return up + "\n-- +goose Down\n" + strings.Join(unlinks, "") + strings.Join(drops, "")
+}
+
+// ruleConstraint names the foreign key that keeps a rule.
+func ruleConstraint(e *model.Entity, r model.Rule) string {
+	return limited(fmt.Sprintf("%s_%s_%s_rule", snake(e.Plural), snake(r.Link.Name), snake(r.Shared.Name)))
+}
+
+// limited cuts a name to the length PostgreSQL keeps.
+func limited(name string) string {
+	return name[:min(len(name), 63)]
 }
 
 // quoteSQL writes a text value inside SQL.

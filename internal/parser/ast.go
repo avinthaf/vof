@@ -10,6 +10,17 @@ type File struct {
 	Fields    []Field
 	Relations []Relation
 	Deletes   []DeleteRule
+	Rules     []Rule
+}
+
+// Rule is a fact that must stay true about every record.
+// It reads: check <link> belongs to the entity.<other>
+type Rule struct {
+	Name    string // from "(NAME)", or numbered by position
+	Link    string
+	Other   string
+	Message string
+	Line    int
 }
 
 // Field is one value an entity holds.

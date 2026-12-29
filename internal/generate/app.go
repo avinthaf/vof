@@ -27,7 +27,9 @@ type store struct {
 	Delete          *remove
 	Deps            []dep // other stores the service uses
 	Tx              bool
-	Exists          bool // another entity checks that this one exists
+	Exists          bool
+	Rules           []blocker // rules a new record can break
+	PgErrors        bool      // the store reads constraint names // another entity checks that this one exists
 	Table           string
 	Getters         []getter     // read this table's links
 	Setters         []linkMethod // set them
@@ -40,7 +42,10 @@ type signIn struct {
 	Field, Query, Column string // email, the lookup, user_id
 }
 
-type linkMethod struct{ Method, Query string }
+type linkMethod struct {
+	Method, Query string
+	Rules         []blocker // rules this change can break
+}
 
 type getter struct {
 	Method, Query string
@@ -59,8 +64,9 @@ type create struct {
 	Password              string // the caller's key, or empty
 	Current               string // CurrentUserID, or empty when open to all
 	Checks                []check
-	Own                   []own // links of the new record, from the session
-	Adds                  []add // links set after saving
+	Invariants            []invariant // the entity's rules
+	Own                   []own       // links of the new record, from the session
+	Adds                  []add       // links set after saving
 	Tx                    bool
 }
 
@@ -72,6 +78,7 @@ type remove struct {
 	Blockers            []blocker // links that stop the delete
 }
 
+// blocker turns a broken constraint into a message.
 type blocker struct{ Constraint, Message string }
 
 type assign struct{ Name, Value, Kind string }
@@ -86,6 +93,14 @@ type check struct {
 	SentOptional       bool
 	Lookups            []lookup
 	Message            string // a Go expression
+}
+
+// invariant is a rule the service checks before saving.
+type invariant struct {
+	When        string // skips the rule while a link is empty, or ""
+	Dep, Method string // reads the other record's link
+	ID, Want    string // whose link to read, and what it must equal
+	Message     string
 }
 
 type lookup struct{ Var, Dep, Method string }
@@ -261,7 +276,7 @@ func collect(m *model.Model) []*store {
 					ident(part.Field), holder.Table, ident(byName[r.Target].Plural), snake(r.Name))
 			}
 			method += exported(part.Field)
-			holder.Texts = append(holder.Texts, linkMethod{method, query})
+			holder.Texts = append(holder.Texts, linkMethod{Method: method, Query: query})
 			name := fmt.Sprintf("text%d", len(one.Lookups))
 			one.Lookups = append(one.Lookups, lookup{name, use(e, m.SignIn), method})
 			pieces = append(pieces, name)
@@ -365,12 +380,33 @@ func collect(m *model.Model) []*store {
 		for _, b := range c.Back {
 			holder := get(m.SignIn)
 			method := "Set" + exported(b.Reference.Name)
-			holder.Setters = append(holder.Setters, linkMethod{method,
-				fmt.Sprintf("UPDATE %s SET %s_id = $2 WHERE id = $1", holder.Table, snake(b.Reference.Name))})
+			holder.Setters = append(holder.Setters, linkMethod{Rules: broken(m, m.SignIn, b.Reference.Name), Method: method, Query: fmt.Sprintf("UPDATE %s SET %s_id = $2 WHERE id = $1", holder.Table, snake(b.Reference.Name))})
 			out.Adds = append(out.Adds, add{method, use(e, m.SignIn)})
 		}
 
-		out.Tx = c.NeedsSignIn()
+		for _, r := range e.Rules {
+			get(e).Rules = append(get(e).Rules, blocker{ruleConstraint(e, r), r.Message})
+		}
+
+		for _, r := range e.Rules {
+			other := byName[r.Link.Target]
+			one := invariant{Dep: use(e, other), Method: read(other, r.Theirs, false), Message: r.Message}
+			var when []string
+			value := func(ref model.Reference) string {
+				field := "record." + exported(ref.Name+"-id")
+				if !ref.Optional {
+					return field
+				}
+				when = append(when, field+" != nil")
+				return "*" + field
+			}
+			one.ID, one.Want = value(r.Link), value(r.Shared)
+			one.When = strings.Join(when, " && ")
+			out.Invariants = append(out.Invariants, one)
+		}
+
+		// A rule reads and then saves, so both must share a transaction.
+		out.Tx = c.NeedsSignIn() || len(e.Rules) > 0
 		owner := get(e)
 		owner.Create, owner.Tx = out, owner.Tx || out.Tx
 	}
@@ -395,6 +431,14 @@ func collect(m *model.Model) []*store {
 				}
 			}
 		}
+		for _, child := range m.Entities {
+			for _, r := range child.Rules {
+				if r.Shared.Target == e.Name {
+					out.Blockers = append(out.Blockers, blocker{ruleConstraint(child, r),
+						fmt.Sprintf("this %s still has %s", words(e.Name), words(child.Plural))})
+				}
+			}
+		}
 		owner := get(e)
 		owner.Delete, owner.Tx = out, true
 	}
@@ -406,10 +450,31 @@ func collect(m *model.Model) []*store {
 			s.Getters = unrepeated(s.Getters, func(g getter) string { return g.Method })
 			s.Setters = unrepeated(s.Setters, func(l linkMethod) string { return l.Method })
 			s.Texts = unrepeated(s.Texts, func(l linkMethod) string { return l.Method })
+			s.PgErrors = s.Create != nil || s.Delete != nil && len(s.Delete.Blockers) > 0 ||
+				slices.ContainsFunc(s.Setters, func(l linkMethod) bool { return len(l.Rules) > 0 })
 			list = append(list, s)
 		}
 	}
 	return list
+}
+
+// broken lists the rules that changing one link of e can break.
+func broken(m *model.Model, e *model.Entity, link string) []blocker {
+	var out []blocker
+	for _, r := range e.Rules {
+		if r.Link.Name == link || r.Shared.Name == link {
+			out = append(out, blocker{ruleConstraint(e, r), r.Message})
+		}
+	}
+	for _, other := range m.Entities {
+		for _, r := range other.Rules {
+			if r.Link.Target == e.Name && r.Theirs.Name == link {
+				out = append(out, blocker{ruleConstraint(other, r), fmt.Sprintf("this %s still has %s that need this %s",
+					words(e.Name), words(other.Plural), words(r.Theirs.Target))})
+			}
+		}
+	}
+	return out
 }
 
 func unrepeated[T any](methods []T, name func(T) string) []T {

@@ -1,0 +1,22 @@
+(SCENARIO-001)
+check entity.task belongs to current entity.user via entity.task.reporter
+update entity.task
+otherwise fail with "You do not have permission to update this task."
+
+
+(SCENARIO-002)
+check entity.task belongs to current entity.user via entity.task.assignee
+update entity.task with title, description, status, estimate, due-date
+otherwise fail with "You do not have permission to update these fields."
+
+# Alternately:
+
+# (SCENARIO-001)
+# check entity.task belongs to current entity.user via entity.task.reporter
+# update entity.task
+# otherwise 
+    # check entity.task belongs to current entity.user via entity.task.assignee
+    # update entity.task with title, description, status, estimate, due-date
+    # otherwise fail with "You do not have permission to update these fields"
+    # fail with "You do not have permission to update this task."
+

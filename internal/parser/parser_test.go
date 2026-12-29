@@ -96,3 +96,16 @@ func TestErrors(t *testing.T) {
 		t.Errorf("want two errors, got %v", err)
 	}
 }
+
+func TestRules(t *testing.T) {
+	f, err := Parse("task.entity.kh", "(A)\n# note\ncheck assignee belongs to the entity.team\notherwise fail with \"no\"\n"+
+		"check reporter belongs to the entity.team\n  otherwise fail with \"no\"")
+	if err != nil || len(f.Rules) != 2 || f.Rules[0].Name != "A" || f.Rules[1].Name != "RULE-002" {
+		t.Fatal(f.Rules, err)
+	}
+	for _, src := range []string{"(A)", "check a belongs to the entity.team", "otherwise fail with \"no\""} {
+		if _, err := Parse("task.entity.kh", src); err == nil {
+			t.Errorf("%q: no error", src)
+		}
+	}
+}

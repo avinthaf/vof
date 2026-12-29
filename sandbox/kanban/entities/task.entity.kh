@@ -11,3 +11,10 @@ one entity.task may have
     one entity.user with fieldname assignee,
     estimate as time-dd:hh:mm,
     due-date as date
+
+(RULE-001)
+# compiler will reference rule as TASK ENTITY RULE-001 when linter highlighting or throwing an error
+# If the rule isn't explicitly named, then compiler will start naming sequentially starting with 001
+check assignee belongs to the entity.team
+otherwise fail with "Assignee does not belong to this task's team."
+

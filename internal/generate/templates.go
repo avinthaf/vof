@@ -69,14 +69,13 @@ package dal
 
 import (
 	"context"
-{{- if or .Create .SignIn .Getters .Texts .Delete}}
+{{- if or .Create .SignIn .Getters .Texts .Delete .PgErrors}}
 	"errors"
 {{- end}}
 
 {{if or .SignIn .Getters .Texts .Delete}}	"github.com/jackc/pgx/v5"
 {{end}}	"github.com/jackc/pgx/v5/pgxpool"
-{{- $blocked := false}}{{with .Delete}}{{if .Blockers}}{{$blocked = true}}{{end}}{{end}}
-{{- if or .Create $blocked}}
+{{- if .PgErrors}}
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"{{.Module}}/internal/domain"
@@ -113,6 +112,10 @@ func (s *{{$.Name}}Store) Create(ctx context.Context, record *domain.{{$.Name}}{
 {{- range .Links}}
 		case "{{.Constraint}}":
 			return domain.Missing("{{.Message}}")
+{{- end}}
+{{- range $.Rules}}
+		case "{{.Constraint}}":
+			return domain.Conflict({{printf "%q" .Message}})
 {{- end}}
 		}
 	}
@@ -173,6 +176,18 @@ func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id int64) (string, er
 // {{.Method}} sets a link.
 func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id, linked int64) error {
 	_, err := conn(ctx, s.db).Exec(ctx, ~{{.Query}}~, id, linked)
+{{- if .Rules}}
+
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.ConstraintName {
+{{- range .Rules}}
+		case "{{.Constraint}}":
+			return domain.Conflict({{printf "%q" .Message}})
+{{- end}}
+		}
+	}
+{{- end}}
 	return err
 }
 {{end}}{{- with .Delete}}
@@ -410,6 +425,18 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 	}
 {{- end}}
 {{end}}
+{{- range .Create.Invariants}}
+	// The row stays locked until saved, so it cannot move meanwhile.
+	{{if .When}}if {{.When}} {{end}}{
+		theirs, err := s.{{.Dep}}.{{.Method}}(ctx, {{.ID}})
+		if err != nil {
+			return record, err
+		}
+		if theirs == nil || *theirs != {{.Want}} {
+			return record, domain.Conflict({{printf "%q" .Message}})
+		}
+	}
+{{- end}}
 {{- if .Create.Password}}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {

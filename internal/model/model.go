@@ -28,6 +28,17 @@ type Entity struct {
 	Fields     []parser.Field
 	References []Reference // foreign keys held by this entity
 	SignIn     string      // field typed with the password, or empty
+	Rules      []Rule
+}
+
+// Rule says the record behind Link shares the record's Shared link.
+// For "assignee belongs to the entity.team": task.assignee's team is task.team.
+type Rule struct {
+	Name    string
+	Message string
+	Link    Reference // on this entity
+	Shared  Reference // on this entity
+	Theirs  Reference // on Link's target
 }
 
 // Reference points from one entity to another.
@@ -84,6 +95,9 @@ func Build(files []*parser.File) (*Model, []string, error) {
 	b.resolve()
 	b.addSignIn(files)
 	b.addDeleteRules(files)
+	if len(b.errs) == 0 {
+		b.addRules(files)
+	}
 
 	if len(b.errs) > 0 {
 		return nil, b.warnings, errors.Join(b.errs...)
@@ -353,6 +367,56 @@ func (b *builder) addDeleteRules(files []*parser.File) {
 				continue
 			}
 			child.References[i].OnDelete = d.Action
+		}
+	}
+}
+
+// addRules runs after the links are known.
+func (b *builder) addRules(files []*parser.File) {
+	for _, f := range files {
+		e := b.entities[f.Entity]
+		names := map[string]bool{}
+		for _, r := range f.Rules {
+			at := fmt.Sprintf("%s:%d: %s ENTITY %s", f.Path, r.Line, strings.ToUpper(e.Name), r.Name)
+			if names[r.Name] {
+				b.fail(at, "the rule name is used twice")
+				continue
+			}
+			names[r.Name] = true
+
+			i := slices.IndexFunc(e.References, func(x Reference) bool { return x.Name == r.Link })
+			if i < 0 {
+				b.fail(at, "entity.%s has no link called %q", e.Name, r.Link)
+				continue
+			}
+			rule := Rule{Name: r.Name, Message: r.Message, Link: e.References[i]}
+			target := b.entities[rule.Link.Target]
+			ok := true
+			for _, side := range []struct {
+				from *Entity
+				out  *Reference
+			}{{e, &rule.Shared}, {target, &rule.Theirs}} {
+				var found []Reference
+				for _, x := range side.from.References {
+					if x.Target == r.Other {
+						found = append(found, x)
+					}
+				}
+				if len(found) != 1 {
+					b.fail(at, "entity.%s needs exactly one link to entity.%s", side.from.Name, r.Other)
+					ok = false
+					break
+				}
+				*side.out = found[0]
+			}
+			if !ok {
+				continue
+			}
+			if slices.ContainsFunc(e.Rules, func(x Rule) bool { return x.Link == rule.Link && x.Shared == rule.Shared }) {
+				b.fail(at, "another rule already says this")
+				continue
+			}
+			e.Rules = append(e.Rules, rule)
 		}
 	}
 }

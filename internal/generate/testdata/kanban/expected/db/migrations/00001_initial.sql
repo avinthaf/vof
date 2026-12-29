@@ -42,7 +42,13 @@ CREATE INDEX tasks_reporter_id_idx ON tasks (reporter_id);
 CREATE INDEX tasks_team_id_idx ON tasks (team_id);
 CREATE INDEX kahn_sessions_user_id_idx ON kahn_sessions (user_id);
 
+ALTER TABLE users ADD CONSTRAINT users_id_team_id_key UNIQUE (id, team_id);
+-- TASK ENTITY RULE-001
+ALTER TABLE tasks ADD CONSTRAINT tasks_assignee_team_rule
+    FOREIGN KEY (assignee_id, team_id) REFERENCES users (id, team_id);
+
 -- +goose Down
+ALTER TABLE tasks DROP CONSTRAINT tasks_assignee_team_rule;
 DROP TABLE kahn_sessions;
 DROP TABLE tasks;
 DROP TABLE users;

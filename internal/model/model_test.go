@@ -205,3 +205,20 @@ func TestDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestRule(t *testing.T) {
+	sources := map[string]string{
+		"team": "one entity.team has name",
+		"user": "one entity.user may have one entity.team",
+		"task": "one entity.task has one entity.team\none entity.task may have one entity.user with fieldname assignee\n" +
+			"check assignee belongs to the entity.team\notherwise fail with \"no\"",
+	}
+	m, _, err := build(t, sources)
+	if err != nil || m.Entities[0].Rules[0].Theirs.Target != "team" {
+		t.Fatal(err)
+	}
+	sources["user"] = "one entity.user has name"
+	if _, _, err := build(t, sources); err == nil || !strings.Contains(err.Error(), "TASK ENTITY RULE-001") {
+		t.Error(err)
+	}
+}

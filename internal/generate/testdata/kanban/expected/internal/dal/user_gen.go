@@ -105,5 +105,13 @@ func (s *UserStore) CurrentTeamName(ctx context.Context, id int64) (string, erro
 // SetTeam sets a link.
 func (s *UserStore) SetTeam(ctx context.Context, id, linked int64) error {
 	_, err := conn(ctx, s.db).Exec(ctx, `UPDATE users SET team_id = $2 WHERE id = $1`, id, linked)
+
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.ConstraintName {
+		case "tasks_assignee_team_rule":
+			return domain.Conflict("this user still has tasks that need this team")
+		}
+	}
 	return err
 }

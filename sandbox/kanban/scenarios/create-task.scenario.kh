@@ -1,5 +1,4 @@
 check(CHECK-001) current entity.user has one entity.team
-check(CHECK-002) assignee belongs to current entity.team
 create one entity.task with 
     title, 
     description?,
@@ -11,7 +10,6 @@ create one entity.task with
 then link entity.task to current entity.user via entity.task.reporter
 then link entity.task to current entity.team
 otherwise(CHECK-001) fail with "Join a team first"
-otherwise(CHECK-002) fail with "Assignee does not belong to team: {current entity.team.name}"
 
 # explicit names for checks for readability should be allowed
 # belongs to suggests a left -> right relationship with the foreign key residing as a field of left entity
