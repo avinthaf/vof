@@ -25,6 +25,7 @@ type store struct {
 	Name, File, Var string // User, user, users
 	Create          *create
 	Delete          *remove
+	Update          *update
 	Deps            []dep // other stores the service uses
 	Tx              bool
 	Exists          bool
@@ -76,6 +77,35 @@ type remove struct {
 	Current             string
 	Checks              []check
 	Blockers            []blocker // links that stop the delete
+}
+
+type update struct {
+	Method, Inner, Path string // UpdateTask, updateTask, /tasks/{id}
+	Current             string
+	Fields              []input // what a caller may send
+	Outputs             []input // the whole record
+	Grants              []grant
+	Uniques             []unique
+	Links               []link
+	Invariants          []invariant
+	Query, Save         string   // read and write the record
+	Scan, Args          []string // record fields, in column order
+	Dates, Times        bool     // which imports the code needs
+}
+
+// grant is one block of an update: who may change what.
+type grant struct {
+	Label  string // the block's name, or empty
+	Names  string // Go strings: the keys a caller may send
+	Checks []condition
+}
+
+// condition is one check of a grant. It sets "passed".
+type condition struct {
+	Setup   string // Go code that sets passed
+	Lookups []lookup
+	Error   string // a Go expression
+	First   bool
 }
 
 // blocker turns a broken constraint into a message.
@@ -152,6 +182,9 @@ func (i input) Raw() string {
 	}
 	return "*string"
 }
+
+// Read is the Go type the JSON value has.
+func (i input) Read() string { return strings.TrimPrefix(i.Raw(), "*") }
 
 // Sent is the type in the reply.
 func (i input) Sent() string {
@@ -285,6 +318,28 @@ func collect(m *model.Model) []*store {
 		return one
 	}
 
+	// keeps turns an entity's rules into service checks.
+	keeps := func(e *model.Entity) []invariant {
+		var out []invariant
+		for _, r := range e.Rules {
+			other := byName[r.Link.Target]
+			one := invariant{Dep: use(e, other), Method: read(other, r.Theirs, false), Message: r.Message}
+			var when []string
+			value := func(ref model.Reference) string {
+				field := "record." + exported(ref.Name+"-id")
+				if !ref.Optional {
+					return field
+				}
+				when = append(when, field+" != nil")
+				return "*" + field
+			}
+			one.ID, one.Want = value(r.Link), value(r.Shared)
+			one.When = strings.Join(when, " && ")
+			out = append(out, one)
+		}
+		return out
+	}
+
 	for _, c := range m.Creates {
 		e := c.Entity
 		out := &create{Method: exported(c.Name), Path: "/" + e.Plural, Password: c.Password}
@@ -388,27 +443,93 @@ func collect(m *model.Model) []*store {
 			get(e).Rules = append(get(e).Rules, blocker{ruleConstraint(e, r), r.Message})
 		}
 
-		for _, r := range e.Rules {
-			other := byName[r.Link.Target]
-			one := invariant{Dep: use(e, other), Method: read(other, r.Theirs, false), Message: r.Message}
-			var when []string
-			value := func(ref model.Reference) string {
-				field := "record." + exported(ref.Name+"-id")
-				if !ref.Optional {
-					return field
-				}
-				when = append(when, field+" != nil")
-				return "*" + field
-			}
-			one.ID, one.Want = value(r.Link), value(r.Shared)
-			one.When = strings.Join(when, " && ")
-			out.Invariants = append(out.Invariants, one)
-		}
+		out.Invariants = keeps(e)
 
 		// A rule reads and then saves, so both must share a transaction.
 		out.Tx = c.NeedsSignIn() || len(e.Rules) > 0
 		owner := get(e)
 		owner.Create, owner.Tx = out, owner.Tx || out.Tx
+	}
+
+	for _, u := range m.Updates {
+		e := u.Entity
+		out := &update{Method: exported(u.Name), Path: "/" + e.Plural + "/{id}"}
+		out.Inner = strings.ToLower(out.Method[:1]) + out.Method[1:]
+		if u.NeedsSignIn() {
+			out.Current = "current" + exported(m.SignIn.Name+"-id")
+		}
+
+		var columns, sets []string
+		// column adds one stored value, and reports whether callers may send it.
+		column := func(name, col string, stored input) bool {
+			columns = append(columns, col)
+			out.Scan = append(out.Scan, "&record."+stored.Name)
+			out.Args = append(out.Args, "record."+stored.Name)
+			sets = append(sets, fmt.Sprintf("%s = $%d", col, len(columns)+1))
+			out.Outputs = append(out.Outputs, stored)
+			if !u.Sends(name) {
+				return false
+			}
+			out.Fields = append(out.Fields, stored)
+			out.Dates = out.Dates || stored.Kind == "date"
+			out.Times = out.Times || stored.Kind == "date" || stored.Kind == "time"
+			return true
+		}
+		for _, f := range e.Fields {
+			stored := newInput(f)
+			if !column(f.Name, ident(f.Name), stored) || !f.Unique {
+				continue
+			}
+			match := ident(f.Name) + " = $1"
+			if f.Type == "email" {
+				match = "lower(" + ident(f.Name) + ") = lower($1)"
+			}
+			out.Uniques = append(out.Uniques, unique{
+				Name:       stored.Name,
+				Constraint: snake(e.Plural) + "_" + snake(f.Name) + "_key",
+				Message: fmt.Sprintf("%s %s with this %s already exists",
+					strings.ToUpper(article(e.Name)[:1])+article(e.Name)[1:], words(e.Name), words(f.Name)),
+				Query:    fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %s WHERE %s AND id <> $2)", ident(e.Plural), match),
+				Optional: f.Optional,
+			})
+		}
+		for _, r := range e.References {
+			col := snake(r.Name) + "_id"
+			stored := input{Name: exported(r.Name + "-id"), JSON: lower(r.Name + "-id"), Kind: "number", Optional: r.Optional}
+			if !column(r.Name, col, stored) {
+				continue
+			}
+			target := get(byName[r.Target])
+			target.Exists = true
+			out.Links = append(out.Links, link{
+				Name: stored.Name, Target: target.Name, Dep: use(e, byName[r.Target]),
+				Message:    "the " + words(r.Name) + " does not exist",
+				Constraint: snake(e.Plural) + "_" + col + "_fkey",
+				Optional:   r.Optional,
+			})
+		}
+		out.Query = fmt.Sprintf("SELECT %s FROM %s WHERE id = $1 FOR UPDATE", strings.Join(columns, ", "), ident(e.Plural))
+		out.Save = fmt.Sprintf("UPDATE %s SET %s WHERE id = $1", ident(e.Plural), strings.Join(sets, ", "))
+		out.Invariants = keeps(e)
+
+		for i, g := range u.Grants {
+			one := grant{Label: cmp.Or(g.Label, fmt.Sprintf("Grant %d", i+1))}
+			var keys []string
+			for _, field := range out.Fields {
+				if slices.ContainsFunc(g.Names, func(n string) bool {
+					return exported(n) == field.Name || exported(n+"-id") == field.Name
+				}) {
+					keys = append(keys, fmt.Sprintf("%q", field.JSON))
+				}
+			}
+			one.Names = strings.Join(keys, ", ")
+			for j, ch := range g.Checks {
+				one.Checks = append(one.Checks, grantCheck(build(e, ch, false), ch, out.Current, j == 0))
+			}
+			out.Grants = append(out.Grants, one)
+		}
+		owner := get(e)
+		owner.Update, owner.Tx = out, true
 	}
 
 	for _, d := range m.Deletes {
@@ -450,7 +571,7 @@ func collect(m *model.Model) []*store {
 			s.Getters = unrepeated(s.Getters, func(g getter) string { return g.Method })
 			s.Setters = unrepeated(s.Setters, func(l linkMethod) string { return l.Method })
 			s.Texts = unrepeated(s.Texts, func(l linkMethod) string { return l.Method })
-			s.PgErrors = s.Create != nil || s.Delete != nil && len(s.Delete.Blockers) > 0 ||
+			s.PgErrors = s.Create != nil || s.Update != nil || s.Delete != nil && len(s.Delete.Blockers) > 0 ||
 				slices.ContainsFunc(s.Setters, func(l linkMethod) bool { return len(l.Rules) > 0 })
 			list = append(list, s)
 		}
@@ -474,6 +595,35 @@ func broken(m *model.Model, e *model.Entity, link string) []blocker {
 			}
 		}
 	}
+	return out
+}
+
+// grantCheck writes one update check as code that sets "passed".
+func grantCheck(c check, from *model.Check, current string, first bool) condition {
+	out := condition{Lookups: c.Lookups, First: first}
+	kind := "domain.Conflict"
+	read := func(name, who string) string {
+		return fmt.Sprintf("%s, err := s.%s.%s(ctx, %s)\nif err != nil {\nreturn record, err\n}\n",
+			name, c.Dep, c.Method, who)
+	}
+	switch r := from.Record; {
+	case r == nil:
+		out.Setup = read("linked", current) + "passed := linked " + map[bool]string{true: "==", false: "!="}[from.Absent] + " nil"
+	default:
+		field := "record." + exported(r.Name+"-id")
+		value, set := field, ""
+		if r.Optional {
+			value, set = "*"+field, field+" != nil && "
+		}
+		if from.Self {
+			// Failing a check about yourself means you are not allowed.
+			kind = "domain.Forbidden"
+			out.Setup = "passed := " + set + value + " == " + current
+		} else {
+			out.Setup = read("mine", current) + "passed := mine != nil && " + set + "*mine == " + value
+		}
+	}
+	out.Error = kind + "(" + c.Message + ")"
 	return out
 }
 
@@ -552,6 +702,18 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			s.Create != nil && has(s.Create.Inputs, "date", "time"),
 			s.Create != nil && (has(s.Create.Inputs, "date") || has(s.Create.Outputs, "date"))}
 
+		if s.Update != nil {
+			for _, layer := range []string{"service", "handler"} {
+				path := "internal/" + layer + "/" + s.File + ".update_gen.go"
+				if err := render(path, layer+"-update", value); err != nil {
+					return err
+				}
+				// One small type that every update in the layer shares.
+				if err := render("internal/"+layer+"/kahn_change_gen.go", layer+"-change", value); err != nil {
+					return err
+				}
+			}
+		}
 		if s.Delete != nil {
 			for _, layer := range []string{"service", "handler"} {
 				// The dot keeps this apart from any entity's file.
@@ -562,7 +724,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			}
 		}
 		for _, layer := range []string{"dac", "dal", "service", "handler"} {
-			if s.Create == nil && (layer == "handler" || layer == "service" && s.Delete == nil) {
+			if s.Create == nil && (layer == "handler" || layer == "service" && s.Delete == nil && s.Update == nil) {
 				continue
 			}
 			if err := render("internal/"+layer+"/"+s.File+"_gen.go", layer, value); err != nil {

@@ -30,7 +30,7 @@ package dac
 
 import (
 	"context"
-{{if .Create}}
+{{if or .Create .Update}}
 	"{{.Module}}/internal/domain"
 {{end}})
 
@@ -57,6 +57,13 @@ type {{.Name}}Store interface {
 {{- if .Exists}}
 	Exists(ctx context.Context, id int64) (bool, error)
 {{- end}}
+{{- with .Update}}
+	Find(ctx context.Context, id int64) (domain.{{$.Name}}, bool, error)
+	Update(ctx context.Context, record *domain.{{$.Name}}) error
+{{- range .Uniques}}
+	{{.Name}}Taken(ctx context.Context, value string, id int64) (bool, error)
+{{- end}}
+{{- end}}
 {{- if .Delete}}
 	Lock(ctx context.Context, id int64) (bool, error)
 	Delete(ctx context.Context, id int64) error
@@ -69,11 +76,11 @@ package dal
 
 import (
 	"context"
-{{- if or .Create .SignIn .Getters .Texts .Delete .PgErrors}}
+{{- if or .Create .Update .SignIn .Getters .Texts .Delete .PgErrors}}
 	"errors"
 {{- end}}
 
-{{if or .SignIn .Getters .Texts .Delete}}	"github.com/jackc/pgx/v5"
+{{if or .SignIn .Getters .Texts .Delete .Update}}	"github.com/jackc/pgx/v5"
 {{end}}	"github.com/jackc/pgx/v5/pgxpool"
 {{- if .PgErrors}}
 	"github.com/jackc/pgx/v5/pgconn"
@@ -190,7 +197,59 @@ func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id, linked int64) err
 {{- end}}
 	return err
 }
-{{end}}{{- with .Delete}}
+{{end}}{{- with .Update}}
+// Find reads the record and holds it until the request ends.
+func (s *{{$.Name}}Store) Find(ctx context.Context, id int64) (domain.{{$.Name}}, bool, error) {
+	record := domain.{{$.Name}}{ID: id}
+	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, id).Scan(
+{{- range .Scan}}
+		{{.}},
+{{- end}}
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return record, false, nil
+	}
+	return record, err == nil, err
+}
+
+// Update saves every value of the record.
+func (s *{{$.Name}}Store) Update(ctx context.Context, record *domain.{{$.Name}}) error {
+	_, err := conn(ctx, s.db).Exec(ctx, ~{{.Save}}~,
+		record.ID,
+{{- range .Args}}
+		{{.}},
+{{- end}}
+	)
+
+	// The database is the last guard when two requests arrive together.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.ConstraintName {
+{{- range .Uniques}}
+		case "{{.Constraint}}":
+			return domain.Conflict("{{.Message}}")
+{{- end}}
+{{- range .Links}}
+		case "{{.Constraint}}":
+			return domain.Missing("{{.Message}}")
+{{- end}}
+{{- range $.Rules}}
+		case "{{.Constraint}}":
+			return domain.Conflict({{printf "%q" .Message}})
+{{- end}}
+		}
+	}
+	return err
+}
+{{range .Uniques}}
+// {{.Name}}Taken reports whether another record uses the value.
+func (s *{{$.Name}}Store) {{.Name}}Taken(ctx context.Context, value string, id int64) (bool, error) {
+	var found bool
+	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, value, id).Scan(&found)
+	return found, err
+}
+{{end}}{{end}}
+{{- with .Delete}}
 // Lock finds the record and holds it until the request ends.
 func (s *{{$.Name}}Store) Lock(ctx context.Context, id int64) (bool, error) {
 	var found int64
@@ -425,18 +484,7 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 	}
 {{- end}}
 {{end}}
-{{- range .Create.Invariants}}
-	// The row stays locked until saved, so it cannot move meanwhile.
-	{{if .When}}if {{.When}} {{end}}{
-		theirs, err := s.{{.Dep}}.{{.Method}}(ctx, {{.ID}})
-		if err != nil {
-			return record, err
-		}
-		if theirs == nil || *theirs != {{.Want}} {
-			return record, domain.Conflict({{printf "%q" .Message}})
-		}
-	}
-{{- end}}
+{{- template "invariants" .Create.Invariants}}
 {{- if .Create.Password}}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
@@ -454,6 +502,19 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 	return record, nil
 }
 {{end}}{{end}}
+
+{{define "invariants"}}{{- range .}}
+	// The row stays locked until saved, so it cannot move meanwhile.
+	{{if .When}}if {{.When}} {{end}}{
+		theirs, err := s.{{.Dep}}.{{.Method}}(ctx, {{.ID}})
+		if err != nil {
+			return record, err
+		}
+		if theirs == nil || *theirs != {{.Want}} {
+			return record, domain.Conflict({{printf "%q" .Message}})
+		}
+	}
+{{- end}}{{end}}
 
 {{define "service-delete"}}package service
 
@@ -500,7 +561,7 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64{{if .Curren
 				return err
 			}
 {{- end}}
-			return domain.Forbidden({{.Message}})
+			return {{if .Self}}domain.Forbidden{{else}}domain.Conflict{{end}}({{.Message}})
 		}
 	}
 {{- else}}
@@ -610,14 +671,7 @@ func (r {{.Create.Method}}Request) input() (in service.{{.Create.Method}}Input, 
 	return in, problems
 }
 
-// {{.Create.Method}}Response is the JSON sent back.
-type {{.Create.Method}}Response struct {
-	ID int64 ~json:"id"~
-{{- range .Create.Outputs}}
-	{{.Name}} {{.Sent}} ~json:"{{.JSON}}"~
-{{- end}}
-}
-
+{{template "response-type" .Create}}
 // {{.Create.Method}} handles POST {{.Create.Path}}.
 func {{.Create.Method}}(s *service.{{.Name}}Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -638,9 +692,24 @@ func {{.Create.Method}}(s *service.{{.Name}}Service) http.HandlerFunc {
 			fail(w, err)
 			return
 		}
-		response := {{.Create.Method}}Response{
+{{template "response-value" .Create}}
+		reply(w, http.StatusCreated, response)
+	}
+}
+{{end}}
+
+{{define "response-type"}}// {{.Method}}Response is the JSON sent back.
+type {{.Method}}Response struct {
+	ID int64 ~json:"id"~
+{{- range .Outputs}}
+	{{.Name}} {{.Sent}} ~json:"{{.JSON}}"~
+{{- end}}
+}
+{{end}}
+
+{{define "response-value"}}		response := {{.Method}}Response{
 			ID: record.ID,
-{{- range .Create.Outputs}}
+{{- range .Outputs}}
 {{- if and (ne .Kind "date") (ne .Kind "time")}}
 			{{.Name}}: record.{{.Name}},
 {{- else if not .Optional}}
@@ -648,18 +717,260 @@ func {{.Create.Method}}(s *service.{{.Name}}Service) http.HandlerFunc {
 {{- end}}
 {{- end}}
 		}
-{{- range .Create.Outputs}}
+{{- range .Outputs}}
 {{- if and .Optional (or (eq .Kind "date") (eq .Kind "time"))}}
 		if record.{{.Name}} != nil {
 			value := {{if eq .Kind "date"}}record.{{.Name}}.Format(time.DateOnly){{else}}formatSpan(*record.{{.Name}}){{end}}
 			response.{{.Name}} = &value
 		}
 {{- end}}
-{{- end}}
-		reply(w, http.StatusCreated, response)
-	}
+{{- end}}{{end}}
+
+{{define "service-change"}}package service
+
+// Change is one value an update may carry. Set is false when it was not sent.
+type Change[T any] struct {
+	Set   bool
+	Value T
 }
 {{end}}
+
+{{define "handler-change"}}package handler
+
+import "encoding/json"
+
+// optional tells a missing key apart from a null value.
+type optional[T any] struct {
+	Set   bool
+	Value *T
+}
+
+func (o *optional[T]) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	return json.Unmarshal(data, &o.Value)
+}
+{{end}}
+
+{{define "service-update"}}package service
+
+import (
+	"context"
+{{- if .Update.Times}}
+	"time"
+{{- end}}
+
+	"{{.Module}}/internal/domain"
+)
+{{with .Update}}
+// {{.Method}}Input holds only what the caller wants to change.
+type {{.Method}}Input struct {
+{{- range .Fields}}
+	{{.Name}} Change[{{.Type}}]
+{{- end}}
+}
+
+// {{.Method}} runs the whole scenario in one transaction.
+func (s *{{$.Name}}Service) {{.Method}}(ctx context.Context, id int64, in {{.Method}}Input{{if .Current}}, {{.Current}} int64{{end}}) (domain.{{$.Name}}, error) {
+	var record domain.{{$.Name}}
+	err := s.tx.InTx(ctx, func(ctx context.Context) error {
+		var err error
+		record, err = s.{{.Inner}}(ctx, id, in{{if .Current}}, {{.Current}}{{end}})
+		return err
+	})
+	return record, err
+}
+
+// {{.Inner}} checks what the caller may change, then saves it.
+func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Method}}Input{{if .Current}}, {{.Current}} int64{{end}}) (domain.{{$.Name}}, error) {
+	record, found, err := s.store.Find(ctx, id)
+	if err != nil {
+		return record, err
+	}
+	if !found {
+		return record, domain.NotFound("there is no {{$.File}} with that ID")
+	}
+
+	// Each grant that passes adds the names the caller may change.
+	allowed := map[string]bool{}
+	granted := false
+	var denied error // why the first failing grant failed
+	var limited error = domain.Forbidden("you cannot change these values")
+{{- range .Grants}}
+	// {{.Label}}
+	{
+		var failed error
+{{- range .Checks}}
+		{
+			{{.Setup}}
+{{- range .Lookups}}
+			{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, {{$.Update.Current}})
+			if err != nil {
+				return record, err
+			}
+{{- end}}
+			problem := {{.Error}}
+{{- if .First}}
+			first := problem
+{{- end}}
+			if !passed && failed == nil {
+				failed = problem
+			}
+{{- if .First}}
+			if passed {
+				limited = first
+			}
+{{- end}}
+		}
+{{- end}}
+		if failed == nil {
+			granted = true
+			for _, name := range []string{ {{- .Names -}} } {
+				allowed[name] = true
+			}
+		} else if denied == nil {
+			denied = failed
+		}
+	}
+{{- end}}
+	if !granted {
+		return record, denied
+	}
+	for _, sent := range []struct {
+		name string
+		set  bool
+	}{
+{{- range .Fields}}
+		{"{{.JSON}}", in.{{.Name}}.Set},
+{{- end}}
+	} {
+		if sent.set && !allowed[sent.name] {
+			return record, limited
+		}
+	}
+{{range .Fields}}
+	if in.{{.Name}}.Set {
+		record.{{.Name}} = in.{{.Name}}.Value
+	}
+{{- end}}
+{{range .Uniques}}
+{{- if .Optional}}
+	if in.{{.Name}}.Set && record.{{.Name}} != nil {
+		taken, err := s.store.{{.Name}}Taken(ctx, *record.{{.Name}}, id)
+{{- else}}
+	if in.{{.Name}}.Set {
+		taken, err := s.store.{{.Name}}Taken(ctx, record.{{.Name}}, id)
+{{- end}}
+		if err != nil {
+			return record, err
+		}
+		if taken {
+			return record, domain.Conflict("{{.Message}}")
+		}
+	}
+{{- end}}
+{{- range .Links}}
+	if in.{{.Name}}.Set{{if .Optional}} && record.{{.Name}} != nil{{end}} {
+		found, err := s.{{.Dep}}.Exists(ctx, {{if .Optional}}*{{end}}record.{{.Name}})
+		if err != nil {
+			return record, err
+		}
+		if !found {
+			return record, domain.Missing("{{.Message}}")
+		}
+	}
+{{- end}}
+{{- template "invariants" .Invariants}}
+	if err := s.store.Update(ctx, &record); err != nil {
+		return record, err
+	}
+	return record, nil
+}
+{{end}}{{end}}
+
+{{define "handler-update"}}package handler
+
+import (
+	"net/http"
+	"strconv"
+{{- if .Update.Dates}}
+	"time"
+{{- end}}
+
+	"{{.Module}}/internal/domain"
+	"{{.Module}}/internal/service"
+)
+{{with .Update}}
+// {{.Method}}Request is the JSON the caller sends. Every key may be left out.
+type {{.Method}}Request struct {
+{{- range .Fields}}
+	{{.Name}} optional[{{.Read}}] ~json:"{{.JSON}}"~
+{{- end}}
+}
+
+// input checks the request and converts it for the service.
+func (r {{.Method}}Request) input() (in service.{{.Method}}Input, problems []string) {
+{{- range .Fields}}
+	if r.{{.Name}}.Set {
+		in.{{.Name}}.Set = true
+		if r.{{.Name}}.Value == nil{{if and .IsText (not .Optional)}} || *r.{{.Name}}.Value == ""{{end}} {
+{{- if not .Optional}}
+			problems = append(problems, "{{.JSON}} cannot be empty")
+{{- end}}
+		} else {
+{{- if .IsText}}
+			value := *r.{{.Name}}.Value
+			problems = append(problems, checkText("{{.JSON}}", value, {{.AtLeast}}, {{.AtMost}}, {{eq .Kind "email"}})...)
+{{- else if eq .Kind "enums"}}
+			value := *r.{{.Name}}.Value
+			problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
+{{- else if eq .Kind "date"}}
+			value, err := time.Parse(time.DateOnly, *r.{{.Name}}.Value)
+			if err != nil {
+				problems = append(problems, "{{.JSON}} must be a date like 2026-01-31")
+			}
+{{- else if eq .Kind "time"}}
+			value, ok := parseSpan(*r.{{.Name}}.Value)
+			if !ok {
+				problems = append(problems, "{{.JSON}} must be days:hours:minutes, like 02:04:30")
+			}
+{{- else}}
+			value := *r.{{.Name}}.Value
+{{- end}}
+			in.{{.Name}}.Value = {{if .Optional}}&{{end}}value
+		}
+	}
+{{- end}}
+	return in, problems
+}
+
+{{template "response-type" .}}
+// {{.Method}} handles PATCH {{.Path}}.
+func {{.Method}}(s *service.{{$.Name}}Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			fail(w, domain.NotFound("there is no {{$.File}} with that ID"))
+			return
+		}
+		var request {{.Method}}Request
+		if !read(w, r, &request) {
+			return
+		}
+		in, problems := request.input()
+		if len(problems) > 0 {
+			reply(w, http.StatusBadRequest, map[string][]string{"errors": problems})
+			return
+		}
+		record, err := s.{{.Method}}(r.Context(), id, in{{if .Current}}, signedIn(r){{end}})
+		if err != nil {
+			fail(w, err)
+			return
+		}
+{{template "response-value" .}}
+		reply(w, http.StatusOK, response)
+	}
+}
+{{end}}{{end}}
 
 {{define "respond"}}package handler
 
@@ -1055,6 +1366,10 @@ func main() {
 {{- if .Create}}
 	mux.HandleFunc("POST {{.Create.Path}}", {{if .Create.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Create.Method}}(
 		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}))){{if .Create.Current}}){{end}}
+{{- end}}
+{{- if .Update}}
+	mux.HandleFunc("PATCH {{.Update.Path}}", {{if .Update.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Update.Method}}(
+		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}))){{if .Update.Current}}){{end}}
 {{- end}}
 {{- if .Delete}}
 	mux.HandleFunc("DELETE {{.Delete.Path}}", {{if .Delete.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Delete.Method}}(

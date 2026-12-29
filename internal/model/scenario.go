@@ -61,6 +61,30 @@ type Delete struct {
 // NeedsSignIn reports whether the request uses "current".
 func (d *Delete) NeedsSignIn() bool { return len(d.Checks) > 0 }
 
+// Update is a scenario that changes a record.
+type Update struct {
+	Name   string
+	Entity *Entity
+	Grants []*Grant // any one that passes is enough
+}
+
+// NeedsSignIn reports whether the request uses "current".
+func (u *Update) NeedsSignIn() bool {
+	return slices.ContainsFunc(u.Grants, func(g *Grant) bool { return len(g.Checks) > 0 })
+}
+
+// Sends lists the fields and links that any grant lets a caller change.
+func (u *Update) Sends(name string) bool {
+	return slices.ContainsFunc(u.Grants, func(g *Grant) bool { return slices.Contains(g.Names, name) })
+}
+
+// Grant says which names may change when its checks pass.
+type Grant struct {
+	Label  string // the block's "(NAME)", or empty
+	Checks []*Check
+	Names  []string // fields and links
+}
+
 // Check is one condition that must hold.
 type Check struct {
 	// The record form compares this link of the existing record with Mine.
@@ -94,14 +118,15 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 	var errs []error
 	seen := map[string]string{} // entity to scenario path
 	deleted := map[string]string{}
+	updated := map[string]string{}
 	names := map[string]string{}
 	for _, s := range scenarios {
 		fail := func(line int, format string, args ...any) {
 			errs = append(errs, fmt.Errorf("%s:%d: %s", s.Path, line, fmt.Sprintf(format, args...)))
 		}
 
-		if len(s.Creates)+len(s.Deletes) != 1 {
-			fail(s.Line, "a scenario needs exactly one \"create\" or \"delete\" line for now")
+		if len(s.Creates)+len(s.Deletes)+len(s.Updates) != 1 {
+			fail(s.Line, "a scenario needs exactly one \"create\", \"update\" or \"delete\" line for now")
 			continue
 		}
 		if first, ok := names[s.Name]; ok {
@@ -109,6 +134,14 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 			continue
 		}
 		names[s.Name] = s.Path
+		if len(s.Updates) == 1 {
+			m.addUpdate(s, updated, fail)
+			continue
+		}
+		if len(s.Others) > 0 {
+			fail(s.Others[0].Line, "only \"update\" can have several blocks in one file yet")
+			continue
+		}
 		if len(s.Deletes) == 1 {
 			m.addDelete(s, deleted, fail)
 			continue
@@ -170,6 +203,77 @@ func (m *Model) addDelete(s *parser.Scenario, deleted map[string]string, fail fu
 			"%s:%d: nothing is checked, so anyone can delete any %s", s.Path, line.Line, e.Name))
 	}
 	m.Deletes = append(m.Deletes, d)
+}
+
+func (m *Model) addUpdate(s *parser.Scenario, updated map[string]string, fail func(int, string, ...any)) {
+	line := s.Updates[0]
+	e := m.entity(line.Entity)
+	if e == nil {
+		fail(line.Line, "unknown entity.%s: add %s.entity.kh", line.Entity, line.Entity)
+		return
+	}
+	if first, ok := updated[e.Name]; ok {
+		fail(line.Line, "only one update scenario per entity yet, see %s", first)
+		return
+	}
+	updated[e.Name] = s.Path
+
+	var every []string
+	for _, f := range e.Fields {
+		every = append(every, f.Name)
+	}
+	for _, r := range e.References {
+		every = append(every, r.Name)
+	}
+
+	u := &Update{Name: s.Name, Entity: e}
+	for _, block := range append([]*parser.Scenario{s}, s.Others...) {
+		if len(block.Updates) != 1 || len(block.Creates)+len(block.Deletes)+len(block.Links) > 0 {
+			fail(block.Line, "every block needs one \"update\" line and no other actions")
+			return
+		}
+		line := block.Updates[0]
+		if line.Entity != e.Name {
+			fail(line.Line, "every block must update entity.%s", e.Name)
+			return
+		}
+		g := &Grant{Label: block.Label, Names: line.With}
+		if g.Names == nil {
+			g.Names = every
+		}
+		for _, name := range g.Names {
+			if !slices.Contains(every, name) {
+				fail(line.Line, "entity.%s has no field or link called %q", e.Name, name)
+			}
+		}
+		c := &Create{Entity: e}
+		m.checks(block, c, e, fail)
+		g.Checks = c.Checks
+		if len(block.Checks) == 0 {
+			m.Warnings = append(m.Warnings, fmt.Sprintf(
+				"%s:%d: nothing is checked, so anyone can update any %s", s.Path, line.Line, e.Name))
+		}
+		u.Grants = append(u.Grants, g)
+	}
+
+	for _, r := range e.References {
+		if !u.Sends(r.Name) {
+			continue
+		}
+		if r.AtLeastOne {
+			fail(line.Line, "changing %q could leave a %s with none, which is not checked yet", r.Name, r.Target)
+		}
+		// Moving this record could break a rule held by another entity.
+		for _, other := range m.Entities {
+			for _, rule := range other.Rules {
+				if rule.Link.Target == e.Name && rule.Theirs.Name == r.Name {
+					fail(line.Line, "changing %q could break %s ENTITY %s, which is not checked yet",
+						r.Name, strings.ToUpper(other.Name), rule.Name)
+				}
+			}
+		}
+	}
+	m.Updates = append(m.Updates, u)
 }
 
 // emptied lists the "has many" sides that deleting e could leave empty.
@@ -436,7 +540,7 @@ func (m *Model) checks(s *parser.Scenario, c *Create, gone *Entity, fail func(in
 // record fills a check of the form "entity.task belongs to current entity.user".
 func (m *Model) record(out *Check, check parser.Check, gone *Entity, path *Reference) error {
 	if gone == nil || gone.Name != check.Record {
-		return fmt.Errorf("\"entity.%s belongs to\" only works when deleting that entity", check.Record)
+		return fmt.Errorf("\"entity.%s belongs to\" only works when updating or deleting that entity", check.Record)
 	}
 	found := linksTo(gone, check.Target)
 	if check.Via != "" {

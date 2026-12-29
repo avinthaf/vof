@@ -38,3 +38,10 @@ func (s *TeamStore) Create(ctx context.Context, record *domain.Team) error {
 	}
 	return err
 }
+
+// Exists reports whether a record has this ID.
+func (s *TeamStore) Exists(ctx context.Context, id int64) (bool, error) {
+	var found bool
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM teams WHERE id = $1)`, id).Scan(&found)
+	return found, err
+}

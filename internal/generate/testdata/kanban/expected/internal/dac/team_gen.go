@@ -12,4 +12,5 @@ import (
 // TeamStore is what the service needs from Team storage.
 type TeamStore interface {
 	Create(ctx context.Context, record *domain.Team) error
+	Exists(ctx context.Context, id int64) (bool, error)
 }

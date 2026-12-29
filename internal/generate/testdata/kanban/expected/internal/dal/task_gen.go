@@ -52,6 +52,17 @@ func (s *TaskStore) Create(ctx context.Context, record *domain.Task) error {
 	return err
 }
 
+// AssigneeOf reads a link.
+// A missing record has no link.
+func (s *TaskStore) AssigneeOf(ctx context.Context, id int64) (*int64, error) {
+	var linked *int64
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT assignee_id FROM tasks WHERE id = $1 FOR SHARE`, id).Scan(&linked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return linked, err
+}
+
 // ReporterOf reads a link.
 // A missing record has no link.
 func (s *TaskStore) ReporterOf(ctx context.Context, id int64) (*int64, error) {
@@ -61,6 +72,58 @@ func (s *TaskStore) ReporterOf(ctx context.Context, id int64) (*int64, error) {
 		return nil, nil
 	}
 	return linked, err
+}
+
+// Find reads the record and holds it until the request ends.
+func (s *TaskStore) Find(ctx context.Context, id int64) (domain.Task, bool, error) {
+	record := domain.Task{ID: id}
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT title, status, priority, description, estimate, due_date, assignee_id, reporter_id, team_id FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(
+		&record.Title,
+		&record.Status,
+		&record.Priority,
+		&record.Description,
+		&record.Estimate,
+		&record.DueDate,
+		&record.AssigneeID,
+		&record.ReporterID,
+		&record.TeamID,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return record, false, nil
+	}
+	return record, err == nil, err
+}
+
+// Update saves every value of the record.
+func (s *TaskStore) Update(ctx context.Context, record *domain.Task) error {
+	_, err := conn(ctx, s.db).Exec(ctx, `UPDATE tasks SET title = $2, status = $3, priority = $4, description = $5, estimate = $6, due_date = $7, assignee_id = $8, reporter_id = $9, team_id = $10 WHERE id = $1`,
+		record.ID,
+		record.Title,
+		record.Status,
+		record.Priority,
+		record.Description,
+		record.Estimate,
+		record.DueDate,
+		record.AssigneeID,
+		record.ReporterID,
+		record.TeamID,
+	)
+
+	// The database is the last guard when two requests arrive together.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.ConstraintName {
+		case "tasks_assignee_id_fkey":
+			return domain.Missing("the assignee does not exist")
+		case "tasks_reporter_id_fkey":
+			return domain.Missing("the reporter does not exist")
+		case "tasks_team_id_fkey":
+			return domain.Missing("the team does not exist")
+		case "tasks_assignee_team_rule":
+			return domain.Conflict("Assignee does not belong to this task's team.")
+		}
+	}
+	return err
 }
 
 // Lock finds the record and holds it until the request ends.

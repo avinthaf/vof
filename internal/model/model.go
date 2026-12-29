@@ -17,6 +17,7 @@ type Model struct {
 	ManyToMany []ManyToMany // sorted by name
 	Creates    []*Create    // added by AddScenarios
 	Deletes    []*Delete    // added by AddScenarios
+	Updates    []*Update    // added by AddScenarios
 	Warnings   []string     // risky but allowed, added by AddScenarios
 	SignIn     *Entity      // the entity that authenticates, or nil
 }

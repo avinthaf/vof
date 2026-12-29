@@ -507,19 +507,45 @@ then link entity.task to current entity.user via entity.task.reporter
 
 `unlink` removes a link **(proposed)**.
 
-### Updating a record **(proposed)**
+### Updating a record
 
 ```
-update one entity.user with email
+(SCENARIO-001)
+check entity.task belongs to current entity.user via entity.task.reporter
+update entity.task
+otherwise fail with "You do not have permission to update this task."
+
+(SCENARIO-002)
+check entity.task belongs to current entity.user via entity.task.assignee
+update entity.task with title, description, status, estimate, due-date
+otherwise fail with "You do not have permission to update these fields."
 ```
 
-`with` lists the fields the caller can change. Without it, every field is accepted.
+This builds `PATCH /tasks/{id}`. Success returns `200` with the whole record.
 
-Fields left out of `with` keep their values. The caller says which record by its `Id`.
+#### Sending changes
 
-The compiler checks that the record exists. It also applies the entity file's rules.
+The caller sends only what they want to change. Everything else stays as it is.
 
-A record never counts as a duplicate of itself. A missing record returns `404 Not Found`.
+`null` empties an optional value. A required value cannot be emptied.
+
+#### Who may change what
+
+`with` lists the fields and links a caller may change. Without it, they may change all of them.
+
+Each block under a `(NAME)` line is one permission. A caller gets every permission they pass.
+
+So the reporter may change anything. The assignee may change five things.
+
+A caller who passes no block gets the first block's message.
+
+A caller who sends a name they may not change gets their own block's message.
+
+Nothing is saved when any value is refused.
+
+The entity file's rules and limits still apply. A record never counts as a duplicate of itself.
+
+A missing record returns `404 Not Found`.
 
 ### Deleting a record
 
@@ -635,20 +661,24 @@ A scenario adds the DAC, DAL, service and handler code it needs.
 
 Build removes generated files that are no longer needed. Run `go mod tidy` afterwards.
 
-The compiler builds sign-in, `create`, `delete`, `link` and `check`.
+The compiler builds sign-in, `create`, `update`, `delete`, `link` and `check`.
 
 It does not build these yet:
 
-- `update` and `unlink`
+- `unlink`
+- an update that could empty a `has many` side
+- an update that moves a record a rule depends on
 - a delete that could leave a `has many` side empty
 - moving a record that is already linked
 - filling a many-to-many link
 
-For now, a scenario needs exactly one `create` or `delete` line.
+For now, a scenario needs one `create`, `update` or `delete` line.
+
+An `update` file may hold several blocks, with one `update` line each.
 
 Only one entity can authenticate.
 
-Each entity can have one create scenario and one delete scenario.
+Each entity can have one scenario each to create, update and delete.
 
 A default only works on an enum.
 

@@ -50,8 +50,8 @@ func TestScenarioErrors(t *testing.T) {
 	const named = "check(A) current entity.user has no entity.team\ncreate one entity.team\n"
 	for src, want := range map[string]string{
 		"":                                "empty",
-		"when one entity.user is created": `expected "check", "create", "delete" or "link"`,
-		"update one entity.user":          "not supported yet",
+		"when one entity.user is created": `expected "check", "create", "update", "delete" or "link"`,
+		"update one entity.user with":     "expected a field or link name",
 		"delete entity.task via x":        "unexpected words",
 		"then create one entity.user":     `no "then"`,
 		"create one entity.user\ncreate one entity.team":               `expected "then"`,

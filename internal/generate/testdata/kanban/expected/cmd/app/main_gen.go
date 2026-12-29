@@ -52,9 +52,11 @@ func main() {
 	mux.HandleFunc("POST /login", handler.SignIn(signIn))
 	mux.HandleFunc("POST /logout", handler.SignOut(signIn))
 	mux.HandleFunc("POST /tasks", handler.RequireSignIn(signIn, handler.CreateTask(
-		service.NewTaskService(tasks, users, transactor))))
+		service.NewTaskService(tasks, users, teams, transactor))))
+	mux.HandleFunc("PATCH /tasks/{id}", handler.RequireSignIn(signIn, handler.UpdateTask(
+		service.NewTaskService(tasks, users, teams, transactor))))
 	mux.HandleFunc("DELETE /tasks/{id}", handler.RequireSignIn(signIn, handler.DeleteTask(
-		service.NewTaskService(tasks, users, transactor))))
+		service.NewTaskService(tasks, users, teams, transactor))))
 	mux.HandleFunc("POST /teams", handler.RequireSignIn(signIn, handler.CreateTeam(
 		service.NewTeamService(teams, users, transactor))))
 	mux.HandleFunc("POST /users", handler.CreateUser(

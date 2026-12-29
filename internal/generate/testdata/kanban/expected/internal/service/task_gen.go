@@ -27,12 +27,13 @@ type CreateTaskInput struct {
 type TaskService struct {
 	store dac.TaskStore
 	users dac.UserStore
+	teams dac.TeamStore
 	tx    dac.Transactor
 }
 
 // NewTaskService returns a service that uses the given stores.
-func NewTaskService(store dac.TaskStore, users dac.UserStore, tx dac.Transactor) *TaskService {
-	return &TaskService{store: store, users: users, tx: tx}
+func NewTaskService(store dac.TaskStore, users dac.UserStore, teams dac.TeamStore, tx dac.Transactor) *TaskService {
+	return &TaskService{store: store, users: users, teams: teams, tx: tx}
 }
 
 // CreateTask runs the whole scenario in one transaction.

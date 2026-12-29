@@ -198,7 +198,7 @@ func TestDelete(t *testing.T) {
 	for src, want := range map[string]string{
 		"delete entity.user": "with none",
 		"check entity.task belongs to current entity.user\ndelete entity.task\notherwise fail with \"no\"": "pick one",
-		check + "create one entity.team\notherwise fail with \"no\"":                                       "only works when deleting",
+		check + "create one entity.team\notherwise fail with \"no\"":                                       "only works when updating",
 	} {
 		if _, err := scenarios(t, "has", src); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", src, err, want)
@@ -220,5 +220,23 @@ func TestRule(t *testing.T) {
 	sources["user"] = "one entity.user has name"
 	if _, _, err := build(t, sources); err == nil || !strings.Contains(err.Error(), "TASK ENTITY RULE-001") {
 		t.Error(err)
+	}
+}
+
+func TestUpdate(t *testing.T) {
+	block := func(label, link, with string) string {
+		return "(" + label + ")\ncheck entity.task belongs to current entity.user via entity.task." + link +
+			"\nupdate entity.task" + with + "\notherwise fail with \"no\"\n"
+	}
+	m, err := scenarios(t, "may have", block("A", "reporter", "")+block("B", "assignee", " with title, note"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := m.Updates[0]
+	if len(u.Grants) != 2 || !u.Sends("team") || len(u.Grants[1].Names) != 2 {
+		t.Errorf("got %+v", u.Grants)
+	}
+	if _, err := scenarios(t, "has", block("A", "reporter", " with colour")); err == nil {
+		t.Error("an unknown name was accepted")
 	}
 }

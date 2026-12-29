@@ -12,7 +12,10 @@ import (
 // TaskStore is what the service needs from Task storage.
 type TaskStore interface {
 	Create(ctx context.Context, record *domain.Task) error
+	AssigneeOf(ctx context.Context, id int64) (*int64, error)
 	ReporterOf(ctx context.Context, id int64) (*int64, error)
+	Find(ctx context.Context, id int64) (domain.Task, bool, error)
+	Update(ctx context.Context, record *domain.Task) error
 	Lock(ctx context.Context, id int64) (bool, error)
 	Delete(ctx context.Context, id int64) error
 }

@@ -14,6 +14,7 @@ var (
 	// Caller keys may use capitals, such as userName.
 	keyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 	// "check" and "otherwise" may carry a name in brackets.
+	labelPattern = regexp.MustCompile(`^\(([A-Za-z0-9_-]+)\)$`)
 	namedPattern = regexp.MustCompile(`^(check|otherwise)(?:\(([A-Za-z0-9_-]+)\))?$`)
 )
 
@@ -25,7 +26,17 @@ type Scenario struct {
 	Creates []CreateLine
 	Links   []LinkLine
 	Deletes []DeleteLine
+	Updates []UpdateLine
+	Label   string      // from a "(NAME)" line above the block
+	Others  []*Scenario // later blocks in the same file
 	Line    int
+}
+
+// UpdateLine reads: update entity.a [with <name>, ...]
+type UpdateLine struct {
+	Entity string
+	With   []string // nil means every field and link
+	Line   int
 }
 
 // DeleteLine reads: delete entity.a
@@ -96,15 +107,51 @@ func ParseScenario(path, src string) (*Scenario, error) {
 		return nil, fmt.Errorf("%s: the file is empty", path)
 	}
 
-	s := &Scenario{Path: path, Name: name, Line: all[0][0].line}
+	// A "(NAME)" line on its own starts a new block.
+	var blocks []*Scenario
 	var fails []failLine
-	for i, tokens := range all {
+	var s *Scenario
+	first := true
+	finish := func() error {
+		if s == nil {
+			return nil
+		}
+		if first {
+			return fmt.Errorf("%s:%d: nothing follows this name", path, s.Line)
+		}
+		return pair(path, s.Checks, fails)
+	}
+	for _, tokens := range all {
+		label := ""
+		if len(tokens) == 1 {
+			if m := labelPattern.FindStringSubmatch(tokens[0].text); m != nil {
+				label = m[1]
+			}
+		}
+		if label != "" || s == nil {
+			if err := finish(); err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(blocks, func(b *Scenario) bool { return label != "" && b.Label == label }) {
+				return nil, fmt.Errorf("%s:%d: two blocks share the name %s", path, tokens[0].line, label)
+			}
+			s = &Scenario{Path: path, Name: name, Label: label, Line: tokens[0].line}
+			blocks, fails, first = append(blocks, s), nil, true
+			if label != "" {
+				continue
+			}
+		}
 		p := &sentence{path: path, tokens: tokens}
-		if err := p.step(s, &fails, i == 0); err != nil {
+		if err := p.step(s, &fails, first); err != nil {
 			return nil, err
 		}
+		first = false
 	}
-	return s, pair(path, s.Checks, fails)
+	if err := finish(); err != nil {
+		return nil, err
+	}
+	blocks[0].Others = blocks[1:]
+	return blocks[0], nil
 }
 
 // statements joins wrapped lines and splits indented statements.
@@ -179,7 +226,7 @@ func pair(path string, checks []Check, fails []failLine) error {
 // step reads one statement of a scenario.
 func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 	line := p.tokens[0].line
-	actions := len(s.Creates) + len(s.Links) + len(s.Deletes)
+	actions := len(s.Creates) + len(s.Links) + len(s.Deletes) + len(s.Updates)
 
 	if m := namedPattern.FindStringSubmatch(p.peek()); m != nil {
 		p.pos++
@@ -220,10 +267,12 @@ func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 		return p.fail(`write "link" instead of "add"`)
 	case p.accept("delete"):
 		return p.remove(s, line)
-	case p.peek() == "update" || p.peek() == "unlink":
+	case p.accept("update"):
+		return p.update(s, line)
+	case p.peek() == "unlink":
 		return p.fail("this action is not supported yet")
 	}
-	return p.fail(`expected "check", "create", "delete" or "link"`)
+	return p.fail(`expected "check", "create", "update", "delete" or "link"`)
 }
 
 func (p *sentence) check(s *Scenario, name string, line int) error {
@@ -271,6 +320,33 @@ func (p *sentence) check(s *Scenario, name string, line int) error {
 		p.pos++
 	}
 	s.Checks = append(s.Checks, c)
+	return p.end()
+}
+
+// update reads: update entity.a [with <name>, ...]
+func (p *sentence) update(s *Scenario, line int) error {
+	if !p.accept("one") {
+		p.accept("the")
+	}
+	u := UpdateLine{Line: line}
+	var err error
+	if u.Entity, err = p.entity(); err != nil {
+		return err
+	}
+	if p.accept("with") {
+		for {
+			item := p.peek()
+			if !namePattern.MatchString(item) {
+				return p.fail("expected a field or link name")
+			}
+			p.pos++
+			u.With = append(u.With, item)
+			if !p.accept(",") && !p.accept("and") && !p.newLine() {
+				break
+			}
+		}
+	}
+	s.Updates = append(s.Updates, u)
 	return p.end()
 }
 
