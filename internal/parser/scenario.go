@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const scenarioSuffix = ".scenario.kh"
+const scenarioSuffix = ".scenario.vf"
 
 var (
 	// Caller keys may use capitals, such as userName.

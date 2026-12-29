@@ -1,7 +1,7 @@
 {
-  "name": "kahn",
-  "displayName": "Kahn",
-  "description": "Highlighting, suggestions and errors for Kahn .kh files",
+  "name": "vof",
+  "displayName": "VOF",
+  "description": "Highlighting, suggestions and errors for VOF .vf files",
   "version": "0.1.0",
   "publisher": "local",
   "private": true,
@@ -10,25 +10,25 @@
   "main": "./extension.js",
   "contributes": {
     "configuration": {
-      "title": "Kahn",
+      "title": "VOF",
       "properties": {
-        "kahn.path": {
+        "voc.path": {
           "type": "string",
           "default": "",
-          "description": "Where the kahn program is. Empty means ~/go/bin/kahn."
+          "description": "Where the voc program is. Empty means ~/go/bin/voc."
         }
       }
     },
     "languages": [
       {
-        "id": "kahn",
-        "aliases": ["Kahn"],
-        "extensions": [".kh"],
+        "id": "vof",
+        "aliases": ["VOF"],
+        "extensions": [".vf"],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
-      { "language": "kahn", "scopeName": "source.kahn", "path": "./syntaxes/kahn.tmLanguage.json" }
+      { "language": "vof", "scopeName": "source.vof", "path": "./syntaxes/vof.tmLanguage.json" }
     ]
   }
 }

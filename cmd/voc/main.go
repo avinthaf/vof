@@ -1,4 +1,4 @@
-// Command kahn is the Kahn compiler.
+// Command voc is the VOF compiler.
 package main
 
 import (
@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"kahn/internal/generate"
-	"kahn/internal/model"
-	"kahn/internal/parser"
+	"vof/internal/generate"
+	"vof/internal/model"
+	"vof/internal/parser"
 )
 
 // moduleName reads the module line from an existing go.mod.
@@ -28,9 +28,9 @@ func moduleName(folder string) string {
 }
 
 const usage = `usage:
-  kahn check [folder]
-  kahn build [-out folder] [folder]
-  kahn symbols [folder]`
+  voc check [folder]
+  voc build [-out folder] [folder]
+  voc symbols [folder]`
 
 func main() {
 	if len(os.Args) < 2 || (os.Args[1] != "check" && os.Args[1] != "build" && os.Args[1] != "symbols") {
@@ -65,14 +65,14 @@ func main() {
 	var scenarios []*parser.Scenario
 	failed := false
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".kh") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".vf") {
 			return err
 		}
 		src, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		if strings.HasSuffix(path, ".scenario.kh") {
+		if strings.HasSuffix(path, ".scenario.vf") {
 			scenario, err := parser.ParseScenario(path, string(src))
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)

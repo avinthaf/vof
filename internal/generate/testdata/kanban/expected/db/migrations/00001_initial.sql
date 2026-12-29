@@ -36,13 +36,13 @@ CREATE TABLE tasks (
     team_id     bigint NOT NULL REFERENCES teams (id) ON DELETE RESTRICT
 );
 
-CREATE TABLE kahn_sessions (
+CREATE TABLE vof_sessions (
     token_hash bytea PRIMARY KEY,
     user_id    bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     expires_at timestamptz NOT NULL
 );
 
-CREATE TABLE kahn_outbox (
+CREATE TABLE vof_outbox (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     handler     text NOT NULL,
     payload     jsonb NOT NULL,
@@ -60,8 +60,8 @@ CREATE INDEX notifications_recipient_id_idx ON notifications (recipient_id);
 CREATE INDEX tasks_assignee_id_idx ON tasks (assignee_id);
 CREATE INDEX tasks_reporter_id_idx ON tasks (reporter_id);
 CREATE INDEX tasks_team_id_idx ON tasks (team_id);
-CREATE INDEX kahn_sessions_user_id_idx ON kahn_sessions (user_id);
-CREATE INDEX kahn_outbox_ready_idx ON kahn_outbox (id)
+CREATE INDEX vof_sessions_user_id_idx ON vof_sessions (user_id);
+CREATE INDEX vof_outbox_ready_idx ON vof_outbox (id)
     WHERE done_at IS NULL AND failed_at IS NULL;
 
 ALTER TABLE users ADD CONSTRAINT users_id_team_id_key UNIQUE (id, team_id);
@@ -71,8 +71,8 @@ ALTER TABLE tasks ADD CONSTRAINT tasks_assignee_team_rule
 
 -- +goose Down
 ALTER TABLE tasks DROP CONSTRAINT tasks_assignee_team_rule;
-DROP TABLE kahn_outbox;
-DROP TABLE kahn_sessions;
+DROP TABLE vof_outbox;
+DROP TABLE vof_sessions;
 DROP TABLE tasks;
 DROP TABLE notifications;
 DROP TABLE users;

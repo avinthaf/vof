@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"kahn/internal/parser"
+	"vof/internal/parser"
 )
 
 // Reaction creates a record after a field or link of another one is set.
@@ -93,7 +93,7 @@ func (m *Model) addReaction(s *parser.Scenario, fail func(int, string, ...any)) 
 		found   *Entity
 	}{{w.Watch.Entity, on}, {w.Entity, create}} {
 		if name.found == nil {
-			fail(w.Line, "unknown entity.%s: add %s.entity.kh", name.written, name.written)
+			fail(w.Line, "unknown entity.%s: add %s.entity.vf", name.written, name.written)
 			return
 		}
 	}

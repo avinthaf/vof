@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"kahn/internal/model"
-	"kahn/internal/parser"
+	"vof/internal/model"
+	"vof/internal/parser"
 )
 
 // reaction is everything generated for one "when" file.

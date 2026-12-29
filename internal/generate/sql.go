@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"kahn/internal/model"
+	"vof/internal/model"
 )
 
 var sqlTypes = map[string]string{
@@ -210,17 +210,17 @@ func migration(m *model.Model) string {
 
 	if e := m.SignIn; e != nil {
 		col := snake(e.Name) + "_id"
-		tables = append(tables, table("kahn_sessions", []column{
+		tables = append(tables, table("vof_sessions", []column{
 			{"token_hash", "bytea PRIMARY KEY", ""},
 			{col, fmt.Sprintf("bigint NOT NULL REFERENCES %s (id) ON DELETE CASCADE", ident(e.Plural)), ""},
 			{"expires_at", "timestamptz NOT NULL", ""},
 		}))
-		fmt.Fprintf(&indexes, "CREATE INDEX kahn_sessions_%s_idx ON kahn_sessions (%s);\n", col, col)
-		drops = append(drops, "DROP TABLE kahn_sessions;\n")
+		fmt.Fprintf(&indexes, "CREATE INDEX vof_sessions_%s_idx ON vof_sessions (%s);\n", col, col)
+		drops = append(drops, "DROP TABLE vof_sessions;\n")
 	}
 
 	if len(m.Reactions) > 0 {
-		tables = append(tables, table("kahn_outbox", []column{
+		tables = append(tables, table("vof_outbox", []column{
 			{"id", "bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY", ""},
 			{"handler", "text NOT NULL", ""},
 			{"payload", "jsonb NOT NULL", ""},
@@ -231,8 +231,8 @@ func migration(m *model.Model) string {
 			{"failed_at", "timestamptz", ""},
 			{"last_error", "text", ""},
 		}))
-		indexes.WriteString("CREATE INDEX kahn_outbox_ready_idx ON kahn_outbox (id)\n    WHERE done_at IS NULL AND failed_at IS NULL;\n")
-		drops = append(drops, "DROP TABLE kahn_outbox;\n")
+		indexes.WriteString("CREATE INDEX vof_outbox_ready_idx ON vof_outbox (id)\n    WHERE done_at IS NULL AND failed_at IS NULL;\n")
+		drops = append(drops, "DROP TABLE vof_outbox;\n")
 	}
 
 	up := "-- +goose Up\n" + strings.Join(tables, "\n")

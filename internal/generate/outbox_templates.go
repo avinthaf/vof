@@ -123,7 +123,7 @@ import (
 	"{{.Module}}/internal/dac"
 )
 
-// OutboxStore reads and writes the kahn_outbox table.
+// OutboxStore reads and writes the vof_outbox table.
 type OutboxStore struct {
 	db *pgxpool.Pool
 }
@@ -135,7 +135,7 @@ func NewOutboxStore(db *pgxpool.Pool) *OutboxStore {
 
 // Add saves an event. It joins the request's transaction.
 func (s *OutboxStore) Add(ctx context.Context, handler string, payload []byte) error {
-	_, err := conn(ctx, s.db).Exec(ctx, ~INSERT INTO kahn_outbox (handler, payload) VALUES ($1, $2)~, handler, payload)
+	_, err := conn(ctx, s.db).Exec(ctx, ~INSERT INTO vof_outbox (handler, payload) VALUES ($1, $2)~, handler, payload)
 	return err
 }
 
@@ -143,7 +143,7 @@ func (s *OutboxStore) Add(ctx context.Context, handler string, payload []byte) e
 func (s *OutboxStore) Next(ctx context.Context) (dac.Event, bool, error) {
 	var e dac.Event
 	err := conn(ctx, s.db).QueryRow(ctx,
-		~SELECT id, handler, payload, attempts FROM kahn_outbox
+		~SELECT id, handler, payload, attempts FROM vof_outbox
 		 WHERE done_at IS NULL AND failed_at IS NULL AND next_try_at <= now()
 		 ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED~,
 	).Scan(&e.ID, &e.Handler, &e.Payload, &e.Attempts)
@@ -155,14 +155,14 @@ func (s *OutboxStore) Next(ctx context.Context) (dac.Event, bool, error) {
 
 // Done marks an event as handled.
 func (s *OutboxStore) Done(ctx context.Context, id int64) error {
-	_, err := conn(ctx, s.db).Exec(ctx, ~UPDATE kahn_outbox SET done_at = now() WHERE id = $1~, id)
+	_, err := conn(ctx, s.db).Exec(ctx, ~UPDATE vof_outbox SET done_at = now() WHERE id = $1~, id)
 	return err
 }
 
 // Retry records a failure and when to try again.
 func (s *OutboxStore) Retry(ctx context.Context, id int64, wait time.Duration, failed bool, reason string) error {
 	_, err := conn(ctx, s.db).Exec(ctx,
-		~UPDATE kahn_outbox SET attempts = attempts + 1, last_error = $2,
+		~UPDATE vof_outbox SET attempts = attempts + 1, last_error = $2,
 		 next_try_at = now() + $3, failed_at = CASE WHEN $4 THEN now() END
 		 WHERE id = $1~, id, reason, wait, failed)
 	return err
@@ -170,7 +170,7 @@ func (s *OutboxStore) Retry(ctx context.Context, id int64, wait time.Duration, f
 
 // Clean removes handled events older than age. Failed ones are kept.
 func (s *OutboxStore) Clean(ctx context.Context, age time.Duration) error {
-	_, err := conn(ctx, s.db).Exec(ctx, ~DELETE FROM kahn_outbox WHERE done_at < now() - $1::interval~, age)
+	_, err := conn(ctx, s.db).Exec(ctx, ~DELETE FROM vof_outbox WHERE done_at < now() - $1::interval~, age)
 	return err
 }
 {{end}}

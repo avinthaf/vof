@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"kahn/internal/model"
-	"kahn/internal/parser"
+	"vof/internal/model"
+	"vof/internal/parser"
 )
 
 // The output for the kanban files must match the saved files exactly.
-// After a wanted change, rebuild testdata/kanban/expected with "kahn build".
+// After a wanted change, rebuild testdata/kanban/expected with "voc build".
 func TestKanban(t *testing.T) {
 	dir := "testdata/kanban"
 	read := func(name string) string {
@@ -22,7 +22,7 @@ func TestKanban(t *testing.T) {
 		return string(src)
 	}
 	var parsed []*parser.File
-	for _, name := range []string{"user.entity.kh", "team.entity.kh", "task.entity.kh", "notification.entity.kh"} {
+	for _, name := range []string{"user.entity.vf", "team.entity.vf", "task.entity.vf", "notification.entity.vf"} {
 		f, err := parser.Parse(name, read(name))
 		if err != nil {
 			t.Fatal(err)
@@ -30,8 +30,8 @@ func TestKanban(t *testing.T) {
 		parsed = append(parsed, f)
 	}
 	var scenarios []*parser.Scenario
-	for _, name := range []string{"create-user.scenario.kh", "create-team.scenario.kh", "create-task.scenario.kh", "delete-task.scenario.kh", "update-task.scenario.kh",
-		"create-assignee-task-notification.scenario.kh"} {
+	for _, name := range []string{"create-user.scenario.vf", "create-team.scenario.vf", "create-task.scenario.vf", "delete-task.scenario.vf", "update-task.scenario.vf",
+		"create-assignee-task-notification.scenario.vf"} {
 		s, err := parser.ParseScenario(name, read(name))
 		if err != nil {
 			t.Fatal(err)

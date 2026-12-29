@@ -93,4 +93,4 @@ Deleting a user is blocked while they have notifications. This wording on the li
 one entity.user with fieldname recipient on delete remove
 ```
 
-Kahn cannot read records yet. So nobody can see their notifications until it can.
+voc cannot read records yet. So nobody can see their notifications until it can.

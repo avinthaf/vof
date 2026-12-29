@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const suffix = ".entity.kh"
+const suffix = ".entity.vf"
 
 var (
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)

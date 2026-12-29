@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"kahn/internal/model"
-	"kahn/internal/parser"
+	"vof/internal/model"
+	"vof/internal/parser"
 )
 
 type symbol struct {
@@ -31,7 +31,7 @@ type member struct {
 func symbols(root string, out io.Writer) error {
 	list := []symbol{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".entity.kh") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".entity.vf") {
 			return err
 		}
 		src, err := os.ReadFile(path)

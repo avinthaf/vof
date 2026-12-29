@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"kahn/internal/parser"
+	"vof/internal/parser"
 )
 
 // Create is a scenario that stores a new record.
@@ -155,7 +155,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		line := s.Creates[0]
 		e := m.entity(line.Entity)
 		if e == nil {
-			fail(line.Line, "unknown entity.%s: add %s.entity.kh", line.Entity, line.Entity)
+			fail(line.Line, "unknown entity.%s: add %s.entity.vf", line.Entity, line.Entity)
 			continue
 		}
 		if first, ok := seen[e.Name]; ok {
@@ -202,7 +202,7 @@ func (m *Model) addDelete(s *parser.Scenario, deleted map[string]string, fail fu
 	line := s.Deletes[0]
 	e := m.entity(line.Entity)
 	if e == nil {
-		fail(line.Line, "unknown entity.%s: add %s.entity.kh", line.Entity, line.Entity)
+		fail(line.Line, "unknown entity.%s: add %s.entity.vf", line.Entity, line.Entity)
 		return
 	}
 	if first, ok := deleted[e.Name]; ok {
@@ -233,7 +233,7 @@ func (m *Model) addUpdate(s *parser.Scenario, updated map[string]string, fail fu
 	line := s.Updates[0]
 	e := m.entity(line.Entity)
 	if e == nil {
-		fail(line.Line, "unknown entity.%s: add %s.entity.kh", line.Entity, line.Entity)
+		fail(line.Line, "unknown entity.%s: add %s.entity.vf", line.Entity, line.Entity)
 		return
 	}
 	if first, ok := updated[e.Name]; ok {
@@ -353,7 +353,7 @@ func (m *Model) through(name string) (*Reference, error) {
 	case name == me.Name:
 		return nil, nil
 	case m.entity(name) == nil:
-		return nil, fmt.Errorf("unknown entity.%s: add %s.entity.kh", name, name)
+		return nil, fmt.Errorf("unknown entity.%s: add %s.entity.vf", name, name)
 	}
 	found := linksTo(me, name)
 	if len(found) != 1 {

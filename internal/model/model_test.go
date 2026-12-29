@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"kahn/internal/parser"
+	"vof/internal/parser"
 )
 
 // build parses the sources, keyed by entity name, and builds the model.
@@ -12,7 +12,7 @@ func build(t *testing.T, sources map[string]string) (*Model, []string, error) {
 	t.Helper()
 	var files []*parser.File
 	for name, src := range sources {
-		f, err := parser.Parse(name+".entity.kh", src)
+		f, err := parser.Parse(name+".entity.vf", src)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestDeleteRuleChangesReference(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	cases := []struct{ user, team, want string }{
-		{"one entity.user may have one entity.ghost", "", "add ghost.entity.kh"},
+		{"one entity.user may have one entity.ghost", "", "add ghost.entity.vf"},
 		{"one entity.user has many entity.team", "", "write entity.teams here"},
 		{"one entity.user has name, name", "", "stated twice"},
 		{"one entity.user has unique name", "", `needs an "at most" limit`},
@@ -117,7 +117,7 @@ func scenarios(t *testing.T, many, src string) (*Model, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := parser.ParseScenario("x.scenario.kh", src)
+	s, err := parser.ParseScenario("x.scenario.vf", src)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 func TestSymbols(t *testing.T) {
 	dir := t.TempDir()
 	src := "one entity.task has title, one entity.user with fieldname reporter\none entity.task may have due as whenever\n"
-	if err := os.WriteFile(filepath.Join(dir, "task.entity.kh"), []byte(src), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "task.entity.vf"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder

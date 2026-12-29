@@ -1,4 +1,4 @@
-// Package parser reads Kahn entity files.
+// Package parser reads VOF entity files.
 package parser
 
 // File is one parsed entity file.

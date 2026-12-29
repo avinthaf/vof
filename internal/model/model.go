@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"kahn/internal/parser"
+	"vof/internal/parser"
 )
 
 // Model is the whole project, ready for a code generator.
@@ -166,13 +166,13 @@ func (b *builder) lookup(at, name string, plural bool) (string, bool) {
 			b.fail(at, "write entity.%s here, not entity.%s", b.entities[name].Plural, name)
 			return "", false
 		}
-		b.fail(at, "unknown entity.%s: add its .entity.kh file", name)
+		b.fail(at, "unknown entity.%s: add its .entity.vf file", name)
 		return "", false
 	}
 	if _, ok := b.entities[name]; ok {
 		return name, true
 	}
-	b.fail(at, "unknown entity.%s: add %s.entity.kh", name, name)
+	b.fail(at, "unknown entity.%s: add %s.entity.vf", name, name)
 	return "", false
 }
 

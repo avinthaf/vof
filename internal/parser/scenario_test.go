@@ -6,7 +6,7 @@ import (
 )
 
 func TestScenario(t *testing.T) {
-	s, err := ParseScenario("create-task.scenario.kh", `check(A) current entity.user has one entity.team
+	s, err := ParseScenario("create-task.scenario.vf", `check(A) current entity.user has one entity.team
 check (B) assignee belongs to current entity.team
 create one entity.task with
     title,
@@ -35,7 +35,7 @@ otherwise(A) fail with "Join a team, first"`)
 }
 
 func TestUnnamedChecksPairInOrder(t *testing.T) {
-	s, err := ParseScenario("x.scenario.kh", `check current entity.user has no entity.team
+	s, err := ParseScenario("x.scenario.vf", `check current entity.user has no entity.team
 check current entity.user has one entity.club
 create one entity.team
 otherwise fail with "first"
@@ -65,7 +65,7 @@ func TestScenarioErrors(t *testing.T) {
 		named + "otherwise fail with \"no\"":                           "name every",
 		named + "otherwise(B) fail with \"no\"":                        `needs an "otherwise`,
 	} {
-		_, err := ParseScenario("x.scenario.kh", src)
+		_, err := ParseScenario("x.scenario.vf", src)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", src, err, want)
 		}

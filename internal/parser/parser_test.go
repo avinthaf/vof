@@ -17,7 +17,7 @@ one entity.member may have many entity.tasks
 one entity.member has many entity.badges
 one entity.member authenticates with email and password`
 
-	f, err := Parse("member.entity.kh", src)
+	f, err := Parse("member.entity.vf", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ one entity.user may have
   birthday as date
 one entity.user may have one entity.team on delete clear`
 
-	f, err := Parse("user.entity.kh", src)
+	f, err := Parse("user.entity.vf", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ one entity.task may have
     estimate as time-dd:hh:mm,
     due-date as date`
 
-	f, err := Parse("task.entity.kh", src)
+	f, err := Parse("task.entity.vf", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,36 +87,36 @@ func TestErrors(t *testing.T) {
 		"one entity.user has one entity.team on delete drop": `expected "block"`,
 	}
 	for src, want := range cases {
-		_, err := Parse("user.entity.kh", src)
+		_, err := Parse("user.entity.vf", src)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", src, err, want)
 		}
 	}
 
-	_, err := Parse("user.entity.kh", "bad\nworse")
+	_, err := Parse("user.entity.vf", "bad\nworse")
 	if err == nil || strings.Count(err.Error(), "\n") != 1 {
 		t.Errorf("want two errors, got %v", err)
 	}
 }
 
 func TestDefaultNow(t *testing.T) {
-	f, err := Parse("note.entity.kh", "one entity.note has sent-at as datetime with default now")
+	f, err := Parse("note.entity.vf", "one entity.note has sent-at as datetime with default now")
 	if err != nil || *f.Fields[0].Default != "now" {
 		t.Fatal(err)
 	}
-	if _, err := Parse("note.entity.kh", "one entity.note has title with default now"); err == nil {
+	if _, err := Parse("note.entity.vf", "one entity.note has title with default now"); err == nil {
 		t.Error(`"now" was accepted on text`)
 	}
 }
 
 func TestRules(t *testing.T) {
-	f, err := Parse("task.entity.kh", "(A)\n# note\ncheck assignee belongs to the entity.team\notherwise fail with \"no\"\n"+
+	f, err := Parse("task.entity.vf", "(A)\n# note\ncheck assignee belongs to the entity.team\notherwise fail with \"no\"\n"+
 		"check reporter belongs to the entity.team\n  otherwise fail with \"no\"")
 	if err != nil || len(f.Rules) != 2 || f.Rules[0].Name != "A" || f.Rules[1].Name != "RULE-002" {
 		t.Fatal(f.Rules, err)
 	}
 	for _, src := range []string{"(A)", "check a belongs to the entity.team", "otherwise fail with \"no\""} {
-		if _, err := Parse("task.entity.kh", src); err == nil {
+		if _, err := Parse("task.entity.vf", src); err == nil {
 			t.Errorf("%q: no error", src)
 		}
 	}

@@ -1,4 +1,4 @@
-// Suggestions and error underlines, both read from the kahn program.
+// Suggestions and error underlines, both read from the voc program.
 const vscode = require('vscode');
 const { execFile } = require('child_process');
 const fs = require('fs');
@@ -8,10 +8,10 @@ const path = require('path');
 const known = new Map(); // project folder to its last good entities
 
 function program() {
-  const chosen = vscode.workspace.getConfiguration('kahn').get('path');
+  const chosen = vscode.workspace.getConfiguration('voc').get('path');
   if (chosen) return chosen;
-  const installed = path.join(os.homedir(), 'go', 'bin', 'kahn');
-  return fs.existsSync(installed) ? installed : 'kahn';
+  const installed = path.join(os.homedir(), 'go', 'bin', 'voc');
+  return fs.existsSync(installed) ? installed : 'voc';
 }
 
 // The project is the folder that holds "entities" and "scenarios".
@@ -68,13 +68,13 @@ const completion = {
   },
 };
 
-// report turns the output of "kahn check" into underlines.
+// report turns the output of "voc check" into underlines.
 async function report(document, problems) {
-  if (document.languageId !== 'kahn') return;
+  if (document.languageId !== 'vof') return;
   const root = project(document.uri.fsPath);
   const { error, stderr } = await run(['check', root]);
   if (error && error.code === 'ENOENT') {
-    vscode.window.setStatusBarMessage('Kahn: program not found, set "kahn.path"', 8000);
+    vscode.window.setStatusBarMessage('VOF: program not found, set "voc.path"', 8000);
     return;
   }
 
@@ -83,7 +83,7 @@ async function report(document, problems) {
     if (!text.trim()) continue;
     const warning = text.startsWith('warning: ');
     const message = warning ? text.slice('warning: '.length) : text;
-    const found = message.match(/^(.*?\.kh)(?::(\d+))?(?::(\d+))?: (.*)$/);
+    const found = message.match(/^(.*?\.vf)(?::(\d+))?(?::(\d+))?: (.*)$/);
     // A problem with no file of its own goes on the saved file.
     const [file, line, column, what] = found
       ? [path.resolve(found[1]), Number(found[2] || 1), Number(found[3] || 1), found[4]]
@@ -91,7 +91,7 @@ async function report(document, problems) {
     const range = new vscode.Range(line - 1, column - 1, line - 1, 1000);
     const diagnostic = new vscode.Diagnostic(range, what, warning
       ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error);
-    diagnostic.source = 'kahn';
+    diagnostic.source = 'voc';
     if (!byFile.has(file)) byFile.set(file, []);
     byFile.get(file).push(diagnostic);
   }
@@ -104,11 +104,11 @@ async function report(document, problems) {
 }
 
 function activate(context) {
-  const problems = vscode.languages.createDiagnosticCollection('kahn');
+  const problems = vscode.languages.createDiagnosticCollection('vof');
   const check = (document) => report(document, problems);
   context.subscriptions.push(
     problems,
-    vscode.languages.registerCompletionItemProvider('kahn', completion, '.'),
+    vscode.languages.registerCompletionItemProvider('vof', completion, '.'),
     vscode.workspace.onDidSaveTextDocument(check),
     vscode.workspace.onDidOpenTextDocument(check),
   );

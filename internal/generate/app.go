@@ -9,8 +9,8 @@ import (
 	"strings"
 	"text/template"
 
-	"kahn/internal/model"
-	"kahn/internal/parser"
+	"vof/internal/model"
+	"vof/internal/parser"
 )
 
 // The data each template needs. One "store" exists per entity the app touches.
@@ -702,21 +702,21 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	shared := map[string]string{
 		"internal/domain/errors_gen.go":   "errors",
 		"internal/handler/respond_gen.go": "respond",
-		"internal/dac/kahn_tx_gen.go":     "dac-tx",
-		"internal/dal/kahn_tx_gen.go":     "dal-tx",
+		"internal/dac/vof_tx_gen.go":      "dac-tx",
+		"internal/dal/vof_tx_gen.go":      "dal-tx",
 		"cmd/app/main_gen.go":             "main",
 	}
 	if data.SignIn != nil {
 		for _, layer := range []string{"dac", "dal", "service", "handler"} {
-			shared["internal/"+layer+"/kahn_auth_gen.go"] = layer + "-auth"
+			shared["internal/"+layer+"/vof_auth_gen.go"] = layer + "-auth"
 		}
 	}
 	if len(data.Reactions) > 0 {
 		data.Tx = true
-		shared["internal/dac/kahn_outbox_gen.go"] = "dac-outbox"
-		shared["internal/dal/kahn_outbox_gen.go"] = "dal-outbox"
-		shared["internal/service/kahn_event_gen.go"] = "service-events"
-		shared["internal/worker/kahn_worker_gen.go"] = "worker"
+		shared["internal/dac/vof_outbox_gen.go"] = "dac-outbox"
+		shared["internal/dal/vof_outbox_gen.go"] = "dal-outbox"
+		shared["internal/service/vof_event_gen.go"] = "service-events"
+		shared["internal/worker/vof_worker_gen.go"] = "worker"
 	}
 	for _, r := range data.Reactions {
 		value := struct {
@@ -757,7 +757,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 					return err
 				}
 				// One small type that every update in the layer shares.
-				if err := render("internal/"+layer+"/kahn_change_gen.go", layer+"-change", value); err != nil {
+				if err := render("internal/"+layer+"/vof_change_gen.go", layer+"-change", value); err != nil {
 					return err
 				}
 			}

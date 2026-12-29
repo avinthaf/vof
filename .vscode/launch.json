@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Try the Kahn extension",
+      "name": "Try the VOF extension",
       "type": "extensionHost",
       "request": "launch",
       "args": [
