@@ -19,6 +19,7 @@ import (
 	"app/internal/dal"
 	"app/internal/handler"
 	"app/internal/service"
+	"app/internal/worker"
 )
 
 func main() {
@@ -42,21 +43,26 @@ func main() {
 	}
 	defer db.Close()
 
+	notifications := dal.NewNotificationStore(db)
 	tasks := dal.NewTaskStore(db)
 	teams := dal.NewTeamStore(db)
 	users := dal.NewUserStore(db)
 	transactor := dal.NewTransactor(db)
+	outbox := dal.NewOutboxStore(db)
+	go worker.Run(context.Background(), outbox, transactor, map[string]worker.Handler{
+		"create-assignee-task-notification": service.NewCreateAssigneeTaskNotification(notifications, users).Handle,
+	})
 	signIn := service.NewSignInService(users, dal.NewSignInStore(db))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", handler.SignIn(signIn))
 	mux.HandleFunc("POST /logout", handler.SignOut(signIn))
 	mux.HandleFunc("POST /tasks", handler.RequireSignIn(signIn, handler.CreateTask(
-		service.NewTaskService(tasks, users, teams, transactor))))
+		service.NewTaskService(tasks, users, teams, transactor, outbox))))
 	mux.HandleFunc("PATCH /tasks/{id}", handler.RequireSignIn(signIn, handler.UpdateTask(
-		service.NewTaskService(tasks, users, teams, transactor))))
+		service.NewTaskService(tasks, users, teams, transactor, outbox))))
 	mux.HandleFunc("DELETE /tasks/{id}", handler.RequireSignIn(signIn, handler.DeleteTask(
-		service.NewTaskService(tasks, users, teams, transactor))))
+		service.NewTaskService(tasks, users, teams, transactor, outbox))))
 	mux.HandleFunc("POST /teams", handler.RequireSignIn(signIn, handler.CreateTeam(
 		service.NewTeamService(teams, users, transactor))))
 	mux.HandleFunc("POST /users", handler.CreateUser(

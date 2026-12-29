@@ -27,7 +27,7 @@
     },
     {
       "name": "keyword.control.kahn",
-      "match": "(?<![\\w.-])(when|check|then|otherwise)(\\([^)]*\\))?(?![\\w-])"
+      "match": "(?<![\\w.-])(when|check|then|otherwise|do nothing|is set|is not|is)(\\([^)]*\\))?(?![\\w-])"
     },
     {
       "name": "keyword.control.kahn",
@@ -51,7 +51,7 @@
     },
     {
       "name": "meta.glue.kahn",
-      "match": "(?<![\\w.-])(one|the|to|via|and|as|is|its|from|characters)(?![\\w-])"
+      "match": "(?<![\\w.-])(one|the|to|via|and|as|its|from|characters|set)(?![\\w-])"
     },
     {
       "name": "constant.numeric.kahn",

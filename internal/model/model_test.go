@@ -238,3 +238,20 @@ func TestUpdate(t *testing.T) {
 		t.Error("an unknown name was accepted")
 	}
 }
+
+func TestWhen(t *testing.T) {
+	const head = "when entity.task.assignee is set\n"
+	m, err := scenarios(t, "may have", head+"then create entity.team with name = \"{entity.task.title}\"")
+	if err != nil || len(m.Reactions) != 1 || len(m.Warnings) != 1 {
+		t.Fatal(m, err)
+	}
+	for src, want := range map[string]string{
+		"then create entity.team with name = \"{entity.task.nope}\"":     "no field or link",
+		"then create entity.team with name = \"{entity.task.assignee}\"": "whole record",
+		"then create entity.team with size = \"1\"":                      "no field or link",
+	} {
+		if _, err := scenarios(t, "may have", head+src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", src, err, want)
+		}
+	}
+}

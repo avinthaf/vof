@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"app/internal/dac"
@@ -25,15 +26,16 @@ type CreateTaskInput struct {
 
 // TaskService runs the Task scenarios.
 type TaskService struct {
-	store dac.TaskStore
-	users dac.UserStore
-	teams dac.TeamStore
-	tx    dac.Transactor
+	store  dac.TaskStore
+	users  dac.UserStore
+	teams  dac.TeamStore
+	tx     dac.Transactor
+	outbox dac.OutboxStore
 }
 
 // NewTaskService returns a service that uses the given stores.
-func NewTaskService(store dac.TaskStore, users dac.UserStore, teams dac.TeamStore, tx dac.Transactor) *TaskService {
-	return &TaskService{store: store, users: users, teams: teams, tx: tx}
+func NewTaskService(store dac.TaskStore, users dac.UserStore, teams dac.TeamStore, tx dac.Transactor, outbox dac.OutboxStore) *TaskService {
+	return &TaskService{store: store, users: users, teams: teams, tx: tx, outbox: outbox}
 }
 
 // CreateTask runs the whole scenario in one transaction.
@@ -109,6 +111,27 @@ func (s *TaskService) createTask(ctx context.Context, in CreateTaskInput) (domai
 	}
 	if err := s.store.Create(ctx, &record); err != nil {
 		return record, err
+	}
+	// create-assignee-task-notification: saved with the record, and handled later.
+	if record.AssigneeID != nil {
+		var event domain.CreateAssigneeTaskNotificationEvent
+		event.ReporterID = &record.ReporterID
+		event.AssigneeID = record.AssigneeID
+		{
+			var err error
+			event.ReporterName, err = s.users.NameText(ctx, record.ReporterID)
+			if err != nil {
+				return record, err
+			}
+		}
+		event.Title = asText(record.Title)
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return record, err
+		}
+		if err := s.outbox.Add(ctx, "create-assignee-task-notification", payload); err != nil {
+			return record, err
+		}
 	}
 	return record, nil
 }

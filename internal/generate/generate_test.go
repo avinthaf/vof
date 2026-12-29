@@ -22,7 +22,7 @@ func TestKanban(t *testing.T) {
 		return string(src)
 	}
 	var parsed []*parser.File
-	for _, name := range []string{"user.entity.kh", "team.entity.kh", "task.entity.kh"} {
+	for _, name := range []string{"user.entity.kh", "team.entity.kh", "task.entity.kh", "notification.entity.kh"} {
 		f, err := parser.Parse(name, read(name))
 		if err != nil {
 			t.Fatal(err)
@@ -30,7 +30,8 @@ func TestKanban(t *testing.T) {
 		parsed = append(parsed, f)
 	}
 	var scenarios []*parser.Scenario
-	for _, name := range []string{"create-user.scenario.kh", "create-team.scenario.kh", "create-task.scenario.kh", "delete-task.scenario.kh", "update-task.scenario.kh"} {
+	for _, name := range []string{"create-user.scenario.kh", "create-team.scenario.kh", "create-task.scenario.kh", "delete-task.scenario.kh", "update-task.scenario.kh",
+		"create-assignee-task-notification.scenario.kh"} {
 		s, err := parser.ParseScenario(name, read(name))
 		if err != nil {
 			t.Fatal(err)

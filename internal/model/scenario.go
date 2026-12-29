@@ -120,9 +120,15 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 	deleted := map[string]string{}
 	updated := map[string]string{}
 	names := map[string]string{}
+	var whens []*parser.Scenario
 	for _, s := range scenarios {
 		fail := func(line int, format string, args ...any) {
 			errs = append(errs, fmt.Errorf("%s:%d: %s", s.Path, line, fmt.Sprintf(format, args...)))
+		}
+
+		if s.When != nil {
+			whens = append(whens, s)
+			continue
 		}
 
 		if len(s.Creates)+len(s.Deletes)+len(s.Updates) != 1 {
@@ -171,6 +177,24 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		}
 		m.Creates = append(m.Creates, c)
 	}
+
+	// "when" files come last, because they depend on the requests.
+	paths := map[string]string{}
+	for _, s := range whens {
+		fail := func(line int, format string, args ...any) {
+			errs = append(errs, fmt.Errorf("%s:%d: %s", s.Path, line, fmt.Sprintf(format, args...)))
+		}
+		if first, ok := names[s.Name]; ok {
+			fail(s.Line, "the scenario name is already used by %s", first)
+			continue
+		}
+		names[s.Name], paths[s.Name] = s.Path, s.Path
+		m.addReaction(s, fail)
+	}
+	m.chains(func(r *Reaction) {
+		errs = append(errs, fmt.Errorf("%s: entity.%s sets off another \"when\" file, which is not supported yet",
+			paths[r.Name], r.Create.Name))
+	})
 	return errors.Join(errs...)
 }
 

@@ -1,0 +1,8 @@
+when entity.task.assignee is set
+check entity.task.reporter is not entity.task.assignee
+then create entity.notification with 
+    title = "{entity.task.reporter.name} assigned {entity.task.title} to you.",
+    recipient = entity.task.assignee
+otherwise do nothing
+
+# set means either populated for the first time or updated

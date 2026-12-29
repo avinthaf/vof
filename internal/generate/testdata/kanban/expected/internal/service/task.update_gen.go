@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"app/internal/domain"
@@ -115,6 +116,7 @@ func (s *TaskService) updateTask(ctx context.Context, id int64, in UpdateTaskInp
 			return record, limited
 		}
 	}
+	before := record // to see what this request changes
 
 	if in.Title.Set {
 		record.Title = in.Title.Value
@@ -183,6 +185,27 @@ func (s *TaskService) updateTask(ctx context.Context, id int64, in UpdateTaskInp
 	}
 	if err := s.store.Update(ctx, &record); err != nil {
 		return record, err
+	}
+	// create-assignee-task-notification: only a new value counts.
+	if record.AssigneeID != nil && (before.AssigneeID == nil || *before.AssigneeID != *record.AssigneeID) {
+		var event domain.CreateAssigneeTaskNotificationEvent
+		event.ReporterID = &record.ReporterID
+		event.AssigneeID = record.AssigneeID
+		{
+			var err error
+			event.ReporterName, err = s.users.NameText(ctx, record.ReporterID)
+			if err != nil {
+				return record, err
+			}
+		}
+		event.Title = asText(record.Title)
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return record, err
+		}
+		if err := s.outbox.Add(ctx, "create-assignee-task-notification", payload); err != nil {
+			return record, err
+		}
 	}
 	return record, nil
 }

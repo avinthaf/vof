@@ -102,6 +102,16 @@ func (s *UserStore) CurrentTeamName(ctx context.Context, id int64) (string, erro
 	return value, err
 }
 
+// NameText reads a value to show in a message.
+func (s *UserStore) NameText(ctx context.Context, id int64) (string, error) {
+	var value string
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT COALESCE(name::text, '') FROM users WHERE id = $1`, id).Scan(&value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
+}
+
 // SetTeam sets a link.
 func (s *UserStore) SetTeam(ctx context.Context, id, linked int64) error {
 	_, err := conn(ctx, s.db).Exec(ctx, `UPDATE users SET team_id = $2 WHERE id = $1`, id, linked)

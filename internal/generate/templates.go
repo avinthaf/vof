@@ -30,7 +30,7 @@ package dac
 
 import (
 	"context"
-{{if or .Create .Update}}
+{{if or .Create .Update .Inserts}}
 	"{{.Module}}/internal/domain"
 {{end}})
 
@@ -69,7 +69,15 @@ type {{.Name}}Store interface {
 	Delete(ctx context.Context, id int64) error
 {{- end}}
 }
+{{- template "insert-contracts" .}}
 {{end}}
+
+{{define "insert-contracts"}}{{range .Inserts}}
+
+// {{.Method}}Store is what {{.Key}} saves through.
+type {{.Method}}Store interface {
+	{{.Method}}Insert(ctx context.Context, record *domain.{{.Target}}) error
+}{{end}}{{end}}
 
 {{define "dal"}}// Package dal implements the data access contracts with PostgreSQL.
 package dal
@@ -84,6 +92,9 @@ import (
 {{end}}	"github.com/jackc/pgx/v5/pgxpool"
 {{- if .PgErrors}}
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"{{.Module}}/internal/domain"
+{{- else if .Inserts}}
 
 	"{{.Module}}/internal/domain"
 {{- end}}
@@ -249,6 +260,16 @@ func (s *{{$.Name}}Store) {{.Name}}Taken(ctx context.Context, value string, id i
 	return found, err
 }
 {{end}}{{end}}
+{{- range .Inserts}}
+// {{.Method}}Insert saves the record that {{.Key}} creates.
+func (s *{{$.Name}}Store) {{.Method}}Insert(ctx context.Context, record *domain.{{.Target}}) error {
+	return conn(ctx, s.db).QueryRow(ctx, ~{{.Insert}}~,
+{{- range .Fields}}
+		record.{{.}},
+{{- end}}
+	).Scan(&record.ID)
+}
+{{end}}
 {{- with .Delete}}
 // Lock finds the record and holds it until the request ends.
 func (s *{{$.Name}}Store) Lock(ctx context.Context, id int64) (bool, error) {
@@ -340,6 +361,9 @@ import (
 {{- if .InputTimes}}
 	"time"
 {{- end}}
+{{- if and .Create .Triggers}}
+	"encoding/json"
+{{- end}}
 {{if .Create}}{{if .Create.Password}}
 	"golang.org/x/crypto/bcrypt"
 {{end}}{{end}}
@@ -372,11 +396,14 @@ type {{.Name}}Service struct {
 {{- if .Tx}}
 	tx dac.Transactor
 {{- end}}
+{{- if .Triggers}}
+	outbox dac.OutboxStore
+{{- end}}
 }
 
 // New{{.Name}}Service returns a service that uses the given stores.
-func New{{.Name}}Service(store dac.{{.Name}}Store{{range .Deps}}, {{.Var}} dac.{{.Target}}Store{{end}}{{if .Tx}}, tx dac.Transactor{{end}}) *{{.Name}}Service {
-	return &{{.Name}}Service{store: store{{range .Deps}}, {{.Var}}: {{.Var}}{{end}}{{if .Tx}}, tx: tx{{end}}}
+func New{{.Name}}Service(store dac.{{.Name}}Store{{range .Deps}}, {{.Var}} dac.{{.Target}}Store{{end}}{{if .Tx}}, tx dac.Transactor{{end}}{{if .Triggers}}, outbox dac.OutboxStore{{end}}) *{{.Name}}Service {
+	return &{{.Name}}Service{store: store{{range .Deps}}, {{.Var}}: {{.Var}}{{end}}{{if .Tx}}, tx: tx{{end}}{{if .Triggers}}, outbox: outbox{{end}}}
 }
 {{if .Create}}{{if .Create.Tx}}
 // {{.Create.Method}} runs the whole scenario in one transaction.
@@ -497,6 +524,22 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 {{- range .Create.Adds}}
 	if err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}}, record.ID); err != nil {
 		return record, err
+	}
+{{- end}}
+{{- range .Triggers}}
+	// {{.Key}}: saved with the record, and handled later.
+	if {{.When}} {
+		var event domain.{{.Method}}Event
+{{- range .Capture}}
+		{{.}}
+{{- end}}
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return record, err
+		}
+		if err := s.outbox.Add(ctx, "{{.Key}}", payload); err != nil {
+			return record, err
+		}
 	}
 {{- end}}
 	return record, nil
@@ -760,6 +803,9 @@ func (o *optional[T]) UnmarshalJSON(data []byte) error {
 
 import (
 	"context"
+{{- if .Triggers}}
+	"encoding/json"
+{{- end}}
 {{- if .Update.Times}}
 	"time"
 {{- end}}
@@ -852,6 +898,9 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 			return record, limited
 		}
 	}
+{{- if $.Triggers}}
+	before := record // to see what this request changes
+{{- end}}
 {{range .Fields}}
 	if in.{{.Name}}.Set {
 		record.{{.Name}} = in.{{.Name}}.Value
@@ -888,6 +937,22 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 	if err := s.store.Update(ctx, &record); err != nil {
 		return record, err
 	}
+{{- range $.Triggers}}
+	// {{.Key}}: only a new value counts.
+	if {{.When}} && {{.Changed}} {
+		var event domain.{{.Method}}Event
+{{- range .Capture}}
+		{{.}}
+{{- end}}
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return record, err
+		}
+		if err := s.outbox.Add(ctx, "{{.Key}}", payload); err != nil {
+			return record, err
+		}
+	}
+{{- end}}
 	return record, nil
 }
 {{end}}{{end}}
@@ -1334,6 +1399,9 @@ import (
 	"{{.Module}}/internal/dal"
 	"{{.Module}}/internal/handler"
 	"{{.Module}}/internal/service"
+{{- if .Reactions}}
+	"{{.Module}}/internal/worker"
+{{- end}}
 )
 
 func main() {
@@ -1363,6 +1431,14 @@ func main() {
 {{- if .Tx}}
 	transactor := dal.NewTransactor(db)
 {{- end}}
+{{- if .Reactions}}
+	outbox := dal.NewOutboxStore(db)
+	go worker.Run(context.Background(), outbox, transactor, map[string]worker.Handler{
+{{- range .Reactions}}
+		"{{.Key}}": service.New{{.Method}}({{.Var}}{{range .Deps}}, {{.Var}}{{end}}).Handle,
+{{- end}}
+	})
+{{- end}}
 {{- with .SignIn}}
 	signIn := service.NewSignInService({{.Var}}, dal.NewSignInStore(db))
 {{- end}}
@@ -1375,15 +1451,15 @@ func main() {
 {{- range .Stores}}
 {{- if .Create}}
 	mux.HandleFunc("POST {{.Create.Path}}", {{if .Create.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Create.Method}}(
-		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}))){{if .Create.Current}}){{end}}
+		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}{{if .Triggers}}, outbox{{end}}))){{if .Create.Current}}){{end}}
 {{- end}}
 {{- if .Update}}
 	mux.HandleFunc("PATCH {{.Update.Path}}", {{if .Update.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Update.Method}}(
-		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}))){{if .Update.Current}}){{end}}
+		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}{{if .Triggers}}, outbox{{end}}))){{if .Update.Current}}){{end}}
 {{- end}}
 {{- if .Delete}}
 	mux.HandleFunc("DELETE {{.Delete.Path}}", {{if .Delete.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Delete.Method}}(
-		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}))){{if .Delete.Current}}){{end}}
+		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}{{if .Triggers}}, outbox{{end}}))){{if .Delete.Current}}){{end}}
 {{- end}}
 {{- end}}
 

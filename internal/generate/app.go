@@ -15,10 +15,11 @@ import (
 
 // The data each template needs. One "store" exists per entity the app touches.
 type appData struct {
-	Module string
-	Stores []*store
-	SignIn *signIn // nil when nothing authenticates
-	Tx     bool    // a scenario needs a transaction
+	Module    string
+	Stores    []*store
+	SignIn    *signIn // nil when nothing authenticates
+	Reactions []*reaction
+	Tx        bool // a scenario needs a transaction
 }
 
 type store struct {
@@ -26,7 +27,9 @@ type store struct {
 	Create          *create
 	Delete          *remove
 	Update          *update
-	Deps            []dep // other stores the service uses
+	Deps            []dep       // other stores the service uses
+	Triggers        []*trigger  // events its requests save
+	Inserts         []*reaction // records that "when" files create
 	Tx              bool
 	Exists          bool
 	Rules           []blocker // rules a new record can break
@@ -234,7 +237,7 @@ func lower(name string) string {
 	return strings.Join(words, "")
 }
 
-func collect(m *model.Model) []*store {
+func collect(m *model.Model) ([]*store, []*reaction) {
 	stores := map[string]*store{}
 	byName := map[string]*model.Entity{}
 	for _, e := range m.Entities {
@@ -582,6 +585,8 @@ func collect(m *model.Model) []*store {
 		owner.Delete, owner.Tx = out, true
 	}
 
+	reactions := react(m, stores, byName, get, use)
+
 	var list []*store
 	for _, e := range m.Entities {
 		if s := stores[e.Name]; s != nil {
@@ -594,7 +599,7 @@ func collect(m *model.Model) []*store {
 			list = append(list, s)
 		}
 	}
-	return list
+	return list, reactions
 }
 
 // broken lists the rules that changing one link of e can break.
@@ -669,7 +674,8 @@ func newInput(f parser.Field) input {
 
 // app adds the layers that serve the create scenarios.
 func app(m *model.Model, module string, files map[string][]byte) error {
-	data := appData{Module: module, Stores: collect(m)}
+	data := appData{Module: module}
+	data.Stores, data.Reactions = collect(m)
 	for _, s := range data.Stores {
 		if s.SignIn != nil {
 			data.SignIn = s.SignIn
@@ -705,6 +711,26 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			shared["internal/"+layer+"/kahn_auth_gen.go"] = layer + "-auth"
 		}
 	}
+	if len(data.Reactions) > 0 {
+		data.Tx = true
+		shared["internal/dac/kahn_outbox_gen.go"] = "dac-outbox"
+		shared["internal/dal/kahn_outbox_gen.go"] = "dal-outbox"
+		shared["internal/service/kahn_event_gen.go"] = "service-events"
+		shared["internal/worker/kahn_worker_gen.go"] = "worker"
+	}
+	for _, r := range data.Reactions {
+		value := struct {
+			*reaction
+			Module string
+		}{r, module}
+		// The dot keeps these apart from any entity's file.
+		if err := render("internal/domain/"+r.File+".event_gen.go", "event", value); err != nil {
+			return err
+		}
+		if err := render("internal/service/"+r.File+".when_gen.go", "reaction", value); err != nil {
+			return err
+		}
+	}
 	for path, name := range shared {
 		if err := render(path, name, data); err != nil {
 			return err
@@ -720,8 +746,8 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			Module               string
 			InputTimes, OutDates bool // whether "time" is imported
 		}{s, module,
-			s.Create != nil && has(s.Create.Inputs, "date", "datetime", "time") ||
-				slices.ContainsFunc(s.Create.Defaults, func(a assign) bool { return a.Kind == "datetime" }),
+			s.Create != nil && (has(s.Create.Inputs, "date", "datetime", "time") ||
+				slices.ContainsFunc(s.Create.Defaults, func(a assign) bool { return a.Kind == "datetime" })),
 			s.Create != nil && (has(s.Create.Inputs, "date", "datetime") || has(s.Create.Outputs, "date", "datetime"))}
 
 		if s.Update != nil {
@@ -757,7 +783,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source))
+var templates = template.Must(template.New("app").Parse(source + outboxSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

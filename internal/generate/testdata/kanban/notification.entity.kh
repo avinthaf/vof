@@ -1,0 +1,6 @@
+one entity.notification has
+    title,
+    created-at as datetime with default now,
+    one entity.user with fieldname recipient on delete remove
+
+

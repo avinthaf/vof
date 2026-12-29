@@ -1,6 +1,6 @@
-# Outbox design (proposed)
+# Outbox design
 
-Nothing here is built yet.
+This is built. `SPEC.md` has the rules.
 
 An outbox is a table of work to do later. A request writes to it, and a worker does the work.
 

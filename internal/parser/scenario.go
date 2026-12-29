@@ -29,6 +29,7 @@ type Scenario struct {
 	Updates []UpdateLine
 	Label   string      // from a "(NAME)" line above the block
 	Others  []*Scenario // later blocks in the same file
+	When    *When       // set for a "when" file, which has nothing else
 	Line    int
 }
 
@@ -105,6 +106,10 @@ func ParseScenario(path, src string) (*Scenario, error) {
 	all := statements(src)
 	if len(all) == 0 {
 		return nil, fmt.Errorf("%s: the file is empty", path)
+	}
+
+	if all[0][0].text == "when" {
+		return parseWhen(path, name, all)
 	}
 
 	// A "(NAME)" line on its own starts a new block.

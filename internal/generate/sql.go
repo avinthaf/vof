@@ -219,6 +219,22 @@ func migration(m *model.Model) string {
 		drops = append(drops, "DROP TABLE kahn_sessions;\n")
 	}
 
+	if len(m.Reactions) > 0 {
+		tables = append(tables, table("kahn_outbox", []column{
+			{"id", "bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY", ""},
+			{"handler", "text NOT NULL", ""},
+			{"payload", "jsonb NOT NULL", ""},
+			{"created_at", "timestamptz NOT NULL DEFAULT now()", ""},
+			{"attempts", "integer NOT NULL DEFAULT 0", ""},
+			{"next_try_at", "timestamptz NOT NULL DEFAULT now()", ""},
+			{"done_at", "timestamptz", ""},
+			{"failed_at", "timestamptz", ""},
+			{"last_error", "text", ""},
+		}))
+		indexes.WriteString("CREATE INDEX kahn_outbox_ready_idx ON kahn_outbox (id)\n    WHERE done_at IS NULL AND failed_at IS NULL;\n")
+		drops = append(drops, "DROP TABLE kahn_outbox;\n")
+	}
+
 	up := "-- +goose Up\n" + strings.Join(tables, "\n")
 	for _, block := range []string{constraints.String(), indexes.String()} {
 		if block != "" {

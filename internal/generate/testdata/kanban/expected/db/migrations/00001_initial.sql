@@ -13,6 +13,13 @@ CREATE TABLE users (
     team_id       bigint REFERENCES teams (id) ON DELETE RESTRICT
 );
 
+CREATE TABLE notifications (
+    id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title        text NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    recipient_id bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE
+);
+
 CREATE TABLE tasks (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title       varchar(200) NOT NULL,
@@ -35,12 +42,27 @@ CREATE TABLE kahn_sessions (
     expires_at timestamptz NOT NULL
 );
 
+CREATE TABLE kahn_outbox (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    handler     text NOT NULL,
+    payload     jsonb NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    attempts    integer NOT NULL DEFAULT 0,
+    next_try_at timestamptz NOT NULL DEFAULT now(),
+    done_at     timestamptz,
+    failed_at   timestamptz,
+    last_error  text
+);
+
 CREATE UNIQUE INDEX users_email_key ON users (lower(email));
 CREATE INDEX users_team_id_idx ON users (team_id);
+CREATE INDEX notifications_recipient_id_idx ON notifications (recipient_id);
 CREATE INDEX tasks_assignee_id_idx ON tasks (assignee_id);
 CREATE INDEX tasks_reporter_id_idx ON tasks (reporter_id);
 CREATE INDEX tasks_team_id_idx ON tasks (team_id);
 CREATE INDEX kahn_sessions_user_id_idx ON kahn_sessions (user_id);
+CREATE INDEX kahn_outbox_ready_idx ON kahn_outbox (id)
+    WHERE done_at IS NULL AND failed_at IS NULL;
 
 ALTER TABLE users ADD CONSTRAINT users_id_team_id_key UNIQUE (id, team_id);
 -- TASK ENTITY RULE-001
@@ -49,7 +71,9 @@ ALTER TABLE tasks ADD CONSTRAINT tasks_assignee_team_rule
 
 -- +goose Down
 ALTER TABLE tasks DROP CONSTRAINT tasks_assignee_team_rule;
+DROP TABLE kahn_outbox;
 DROP TABLE kahn_sessions;
 DROP TABLE tasks;
+DROP TABLE notifications;
 DROP TABLE users;
 DROP TABLE teams;

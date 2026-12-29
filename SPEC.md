@@ -581,6 +581,62 @@ A task links to users twice. So `via entity.task.reporter` picks one.
 
 A failed check about `current entity.user` returns `403 Forbidden`. Other checks return `409`.
 
+### Reacting to a change
+
+A `when` file runs after something changes. No one sends it a request.
+
+```
+when entity.task.assignee is set
+check entity.task.reporter is not entity.task.assignee
+then create entity.notification with
+    title = "{entity.task.reporter.name} assigned {entity.task.title} to you.",
+    recipient = entity.task.assignee
+otherwise do nothing
+```
+
+#### When it fires
+
+"Set" means a new value, or a different one. Clearing it or saving it again does not fire.
+
+Both `create` and `update` requests can fire it.
+
+#### The lines
+
+`check entity.a.x is [not] entity.a.y` decides whether to act.
+
+`otherwise do nothing` skips the work. The request has already succeeded.
+
+`then create` sets each value with `name = value`. Fields left out take their defaults.
+
+A path reads the watched record, such as `entity.task.title`.
+
+It can follow one link, such as `entity.task.reporter.name`.
+
+`current` is not allowed. No one is signed in when it runs.
+
+#### The outbox
+
+The request saves an event in the same transaction as the record. You get both or neither.
+
+The event keeps the values as they were at that moment.
+
+A worker inside the app checks every second. The work and the "done" mark succeed together.
+
+A failed event waits longer before each retry. After 10 tries it is marked failed.
+
+Finished events are deleted after 7 days. Failed ones are kept.
+
+If a linked record was deleted first, nothing is created.
+
+Several app copies can run. They never take the same event.
+
+#### Not supported yet
+
+- Comparing or copying dates, decimals and yes-no values.
+- Creating an entity that has rules, signs in, or sets a unique field.
+- One `when` file setting off another.
+- Watching a value that a `link` line sets.
+
 ### Where checks run
 
 | Check | Layer |
@@ -669,7 +725,7 @@ A scenario adds the DAC, DAL, service and handler code it needs.
 
 Build removes generated files that are no longer needed. Run `go mod tidy` afterwards.
 
-The compiler builds sign-in, `create`, `update`, `delete`, `link` and `check`.
+The compiler builds sign-in, `create`, `update`, `delete`, `link`, `check` and `when`.
 
 It does not build these yet:
 
@@ -680,7 +736,7 @@ It does not build these yet:
 - moving a record that is already linked
 - filling a many-to-many link
 
-For now, a scenario needs one `create`, `update` or `delete` line.
+For now, a request scenario needs one `create`, `update` or `delete` line.
 
 An `update` file may hold several blocks, with one `update` line each.
 
