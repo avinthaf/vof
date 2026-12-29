@@ -135,7 +135,7 @@ func (b *builder) addEntities(files []*parser.File) {
 			}
 			names[field.Name] = true
 			b.checkLimits(at, &field)
-			if field.Default != nil && !slices.Contains(field.Values, *field.Default) {
+			if field.Default != nil && field.Type == "enums" && !slices.Contains(field.Values, *field.Default) {
 				b.fail(at, "the default %q is not one of the values of %q", *field.Default, field.Name)
 			}
 			e.Fields = append(e.Fields, field)

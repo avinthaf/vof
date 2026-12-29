@@ -186,9 +186,23 @@ func (i input) Raw() string {
 // Read is the Go type the JSON value has.
 func (i input) Read() string { return strings.TrimPrefix(i.Raw(), "*") }
 
+// Formatted values are written as text in the reply.
+func (i input) Formatted() bool { return i.Kind == "date" || i.Kind == "datetime" || i.Kind == "time" }
+
+// Format writes the Go code that turns a value into that text.
+func (i input) Format(value string) string {
+	switch i.Kind {
+	case "date":
+		return value + ".Format(time.DateOnly)"
+	case "datetime":
+		return value + ".UTC().Format(time.RFC3339Nano)"
+	}
+	return "formatSpan(" + value + ")"
+}
+
 // Sent is the type in the reply.
 func (i input) Sent() string {
-	if i.Kind != "date" && i.Kind != "time" {
+	if !i.Formatted() {
 		return i.Type()
 	}
 	if i.Optional {
@@ -361,7 +375,11 @@ func collect(m *model.Model) []*store {
 			if i < 0 {
 				out.Outputs = append(out.Outputs, stored)
 				if f.Default != nil {
-					out.Defaults = append(out.Defaults, assign{stored.Name, stored.Default, f.Type})
+					value := stored.Default
+					if f.Optional {
+						value = "new(" + value + ")"
+					}
+					out.Defaults = append(out.Defaults, assign{stored.Name, value, f.Type})
 				}
 				continue
 			}
@@ -471,8 +489,8 @@ func collect(m *model.Model) []*store {
 				return false
 			}
 			out.Fields = append(out.Fields, stored)
-			out.Dates = out.Dates || stored.Kind == "date"
-			out.Times = out.Times || stored.Kind == "date" || stored.Kind == "time"
+			out.Dates = out.Dates || stored.Kind == "date" || stored.Kind == "datetime"
+			out.Times = out.Times || stored.Formatted()
 			return true
 		}
 		for _, f := range e.Fields {
@@ -642,6 +660,9 @@ func newInput(f parser.Field) input {
 	}
 	if f.Default != nil {
 		in.Default = fmt.Sprintf("%q", *f.Default)
+		if f.Type == "datetime" {
+			in.Default = "time.Now()"
+		}
 	}
 	return in
 }
@@ -699,8 +720,9 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			Module               string
 			InputTimes, OutDates bool // whether "time" is imported
 		}{s, module,
-			s.Create != nil && has(s.Create.Inputs, "date", "time"),
-			s.Create != nil && (has(s.Create.Inputs, "date") || has(s.Create.Outputs, "date"))}
+			s.Create != nil && has(s.Create.Inputs, "date", "datetime", "time") ||
+				slices.ContainsFunc(s.Create.Defaults, func(a assign) bool { return a.Kind == "datetime" }),
+			s.Create != nil && (has(s.Create.Inputs, "date", "datetime") || has(s.Create.Outputs, "date", "datetime"))}
 
 		if s.Update != nil {
 			for _, layer := range []string{"service", "handler"} {

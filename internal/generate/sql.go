@@ -10,7 +10,7 @@ import (
 
 var sqlTypes = map[string]string{
 	"text": "text", "email": "text", "number": "bigint",
-	"date": "date", "yes-no": "boolean", "decimal": "numeric",
+	"date": "date", "datetime": "timestamptz", "yes-no": "boolean", "decimal": "numeric",
 	"enums": "text", "time": "interval",
 }
 
@@ -132,7 +132,11 @@ func migration(m *model.Model) string {
 				def += " NOT NULL"
 			}
 			if f.Default != nil {
-				def += " DEFAULT " + quoteSQL(*f.Default)
+				value := quoteSQL(*f.Default)
+				if f.Type == "datetime" {
+					value = "now()"
+				}
+				def += " DEFAULT " + value
 			}
 			if f.Type == "enums" {
 				var values []string

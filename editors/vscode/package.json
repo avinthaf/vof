@@ -1,13 +1,24 @@
 {
   "name": "kahn",
   "displayName": "Kahn",
-  "description": "Syntax highlighting for Kahn .kh files",
-  "version": "0.0.1",
+  "description": "Highlighting, suggestions and errors for Kahn .kh files",
+  "version": "0.1.0",
   "publisher": "local",
   "private": true,
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Programming Languages"],
+  "main": "./extension.js",
   "contributes": {
+    "configuration": {
+      "title": "Kahn",
+      "properties": {
+        "kahn.path": {
+          "type": "string",
+          "default": "",
+          "description": "Where the kahn program is. Empty means ~/go/bin/kahn."
+        }
+      }
+    },
     "languages": [
       {
         "id": "kahn",

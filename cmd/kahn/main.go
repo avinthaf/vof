@@ -29,10 +29,11 @@ func moduleName(folder string) string {
 
 const usage = `usage:
   kahn check [folder]
-  kahn build [-out folder] [folder]`
+  kahn build [-out folder] [folder]
+  kahn symbols [folder]`
 
 func main() {
-	if len(os.Args) < 2 || (os.Args[1] != "check" && os.Args[1] != "build") {
+	if len(os.Args) < 2 || (os.Args[1] != "check" && os.Args[1] != "build" && os.Args[1] != "symbols") {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -51,6 +52,13 @@ func main() {
 	}
 	if *out == "" {
 		*out = root
+	}
+	if command == "symbols" {
+		if err := symbols(root, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	var files []*parser.File

@@ -648,6 +648,11 @@ func (r {{.Create.Method}}Request) input() (in service.{{.Create.Method}}Input, 
 {{- else if eq .Kind "enums"}}
 		value := *r.{{.Name}}
 		problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
+{{- else if eq .Kind "datetime"}}
+		value, err := time.Parse(time.RFC3339, *r.{{.Name}})
+		if err != nil {
+			problems = append(problems, "{{.JSON}} must be a time like 2026-01-31T14:30:00Z")
+		}
 {{- else if eq .Kind "date"}}
 		value, err := time.Parse(time.DateOnly, *r.{{.Name}})
 		if err != nil {
@@ -710,17 +715,17 @@ type {{.Method}}Response struct {
 {{define "response-value"}}		response := {{.Method}}Response{
 			ID: record.ID,
 {{- range .Outputs}}
-{{- if and (ne .Kind "date") (ne .Kind "time")}}
+{{- if not .Formatted}}
 			{{.Name}}: record.{{.Name}},
 {{- else if not .Optional}}
-			{{.Name}}: {{if eq .Kind "date"}}record.{{.Name}}.Format(time.DateOnly){{else}}formatSpan(record.{{.Name}}){{end}},
+			{{.Name}}: {{.Format (print "record." .Name)}},
 {{- end}}
 {{- end}}
 		}
 {{- range .Outputs}}
-{{- if and .Optional (or (eq .Kind "date") (eq .Kind "time"))}}
+{{- if and .Optional .Formatted}}
 		if record.{{.Name}} != nil {
-			value := {{if eq .Kind "date"}}record.{{.Name}}.Format(time.DateOnly){{else}}formatSpan(*record.{{.Name}}){{end}}
+			value := {{if eq .Kind "time"}}{{.Format (print "*record." .Name)}}{{else}}{{.Format (print "record." .Name)}}{{end}}
 			response.{{.Name}} = &value
 		}
 {{- end}}
@@ -923,6 +928,11 @@ func (r {{.Method}}Request) input() (in service.{{.Method}}Input, problems []str
 {{- else if eq .Kind "enums"}}
 			value := *r.{{.Name}}.Value
 			problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
+{{- else if eq .Kind "datetime"}}
+			value, err := time.Parse(time.RFC3339, *r.{{.Name}}.Value)
+			if err != nil {
+				problems = append(problems, "{{.JSON}} must be a time like 2026-01-31T14:30:00Z")
+			}
 {{- else if eq .Kind "date"}}
 			value, err := time.Parse(time.DateOnly, *r.{{.Name}}.Value)
 			if err != nil {

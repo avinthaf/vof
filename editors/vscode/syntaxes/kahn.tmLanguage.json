@@ -23,7 +23,7 @@
     },
     {
       "name": "storage.type.kahn",
-      "match": "(?<=\\bas )(text|number|decimal|date|yes-no|email|enums|time-dd:hh:mm)(?![\\w-])"
+      "match": "(?<=\\bas )(text|number|decimal|date|datetime|yes-no|email|enums|time-dd:hh:mm)(?![\\w-])"
     },
     {
       "name": "keyword.control.kahn",
@@ -40,6 +40,10 @@
     {
       "name": "storage.modifier.kahn",
       "match": "(?<![\\w.-])(has|have|may|unique|many|no|with default|with fieldname|with|at most|at least|default|belongs to)(?![\\w-])"
+    },
+    {
+      "name": "constant.language.kahn",
+      "match": "(?<=default )now(?![\\w-])"
     },
     {
       "name": "variable.language.kahn",

@@ -140,10 +140,13 @@ A field is text unless you give a type **(proposed)**.
 | `number` | `int64` | `bigint` |
 | `decimal` | `decimal.Decimal` from `shopspring/decimal` | `numeric` |
 | `date` | `time.Time` | `date` |
+| `datetime` | `time.Time` | `timestamptz` |
 | `yes-no` | `bool` | `boolean` |
 | `email` | `string`, format checked | `varchar(254)` |
 | `enums` | `string` **(proposed)** | `text` with a `CHECK` **(proposed)** |
 | `time-dd:hh:mm` | `time.Duration` **(proposed)** | `interval` **(proposed)** |
+
+A `datetime` is sent like `2026-01-31T14:30:00+10:00`. Replies give it in UTC.
 
 An optional field is a pointer in Go and allows `NULL`.
 
@@ -172,6 +175,16 @@ priority as enums "high", "medium", "low" with default "medium"
 The default is used when the caller sends nothing.
 
 A default that is not in the enum list is a build error.
+
+A `datetime` can default to the moment the record is saved:
+
+```
+created-at as datetime with default now
+```
+
+The app's clock sets it. A caller who may send the field can override it.
+
+To stop that, leave it out of `with` on `create` and `update`.
 
 A required field with a default may be left out of `with`.
 
@@ -680,7 +693,7 @@ Only one entity can authenticate.
 
 Each entity can have one scenario each to create, update and delete.
 
-A default only works on an enum.
+A default only works on an enum, or `now` on a `datetime`.
 
 Two entities cannot link to each other, even with named links.
 

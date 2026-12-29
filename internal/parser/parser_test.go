@@ -97,6 +97,16 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+func TestDefaultNow(t *testing.T) {
+	f, err := Parse("note.entity.kh", "one entity.note has sent-at as datetime with default now")
+	if err != nil || *f.Fields[0].Default != "now" {
+		t.Fatal(err)
+	}
+	if _, err := Parse("note.entity.kh", "one entity.note has title with default now"); err == nil {
+		t.Error(`"now" was accepted on text`)
+	}
+}
+
 func TestRules(t *testing.T) {
 	f, err := Parse("task.entity.kh", "(A)\n# note\ncheck assignee belongs to the entity.team\notherwise fail with \"no\"\n"+
 		"check reporter belongs to the entity.team\n  otherwise fail with \"no\"")

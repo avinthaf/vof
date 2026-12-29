@@ -51,7 +51,7 @@ var Files embed.FS
 
 var goTypes = map[string]string{
 	"text": "string", "email": "string", "number": "int64",
-	"date": "time.Time", "yes-no": "bool", "enums": "string", "time": "time.Duration",
+	"date": "time.Time", "datetime": "time.Time", "yes-no": "bool", "enums": "string", "time": "time.Duration",
 }
 
 // domain writes the Go struct for one entity.
@@ -71,7 +71,7 @@ func domain(e *model.Entity) ([]byte, error) {
 		if !ok {
 			return nil, fmt.Errorf("entity.%s: %s fields cannot be generated yet", e.Name, f.Type)
 		}
-		if f.Type == "date" || f.Type == "time" {
+		if f.Type == "date" || f.Type == "datetime" || f.Type == "time" {
 			imports = "import \"time\"\n\n"
 		}
 		add(exported(f.Name), kind, f.Optional)

@@ -14,7 +14,7 @@ const suffix = ".entity.kh"
 
 var (
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-	types       = []string{"text", "number", "decimal", "date", "yes-no", "email", "enums", "time-dd:hh:mm"}
+	types       = []string{"text", "number", "decimal", "date", "datetime", "yes-no", "email", "enums", "time-dd:hh:mm"}
 	reserved    = []string{"one", "the", "has", "have", "may", "many", "unique",
 		"as", "with", "at", "and", "no", "its", "id", "authenticates"}
 )
@@ -337,13 +337,22 @@ func (p *sentence) field(optional bool) (Field, error) {
 	}
 
 	if p.accept("with", "default") {
+		if p.peek() == "now" {
+			if f.Type != "datetime" {
+				return f, p.fail(`"now" only works on datetime fields`)
+			}
+			value := p.peek()
+			p.pos++
+			f.Default = &value
+			return f, nil
+		}
 		value, ok := p.quoted()
 		if !ok {
 			return f, p.fail(`expected a value in "quotes"`)
 		}
 		if f.Type != "enums" {
 			p.pos--
-			return f, p.fail("defaults only work on enums so far")
+			return f, p.fail("quoted defaults only work on enums so far")
 		}
 		f.Default = &value
 		return f, nil
