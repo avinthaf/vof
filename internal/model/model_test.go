@@ -255,3 +255,18 @@ func TestWhen(t *testing.T) {
 		}
 	}
 }
+
+func TestList(t *testing.T) {
+	m, err := scenarios(t, "may have", "get entity.tasks for current entity.user via entity.task.assignee\n  limit to page-size at most 5")
+	if err != nil || m.Lists[0].Default != 5 || !m.Lists[0].Descending || m.Lists[0].Through != nil {
+		t.Fatal(m, err)
+	}
+	for src, want := range map[string]string{
+		"get entity.tasks for current entity.user":                                        "pick one",
+		"get entity.tasks for current entity.team\n  order by entity.task.note ascending": "optional field",
+	} {
+		if _, err := scenarios(t, "may have", src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", src, err, want)
+		}
+	}
+}

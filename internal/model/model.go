@@ -19,6 +19,7 @@ type Model struct {
 	Deletes    []*Delete    // added by AddScenarios
 	Updates    []*Update    // added by AddScenarios
 	Reactions  []*Reaction  // added by AddScenarios
+	Lists      []*List      // added by AddScenarios
 	Warnings   []string     // risky but allowed, added by AddScenarios
 	SignIn     *Entity      // the entity that authenticates, or nil
 }

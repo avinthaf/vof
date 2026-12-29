@@ -19,6 +19,7 @@ type appData struct {
 	Stores    []*store
 	SignIn    *signIn // nil when nothing authenticates
 	Reactions []*reaction
+	Lists     bool // some "get" file exists
 	Tx        bool // a scenario needs a transaction
 }
 
@@ -30,6 +31,7 @@ type store struct {
 	Deps            []dep       // other stores the service uses
 	Triggers        []*trigger  // events its requests save
 	Inserts         []*reaction // records that "when" files create
+	List            *list
 	Tx              bool
 	Exists          bool
 	Rules           []blocker // rules a new record can break
@@ -586,6 +588,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 	}
 
 	reactions := react(m, stores, byName, get, use)
+	lists(m, byName, get, use, read)
 
 	var list []*store
 	for _, e := range m.Entities {
@@ -718,6 +721,10 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		shared["internal/service/vof_event_gen.go"] = "service-events"
 		shared["internal/worker/vof_worker_gen.go"] = "worker"
 	}
+	if len(m.Lists) > 0 {
+		data.Lists = true
+		shared["internal/domain/vof_page_gen.go"] = "page"
+	}
 	for _, r := range data.Reactions {
 		value := struct {
 			*reaction
@@ -731,12 +738,12 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			return err
 		}
 	}
+
 	for path, name := range shared {
 		if err := render(path, name, data); err != nil {
 			return err
 		}
 	}
-
 	for _, s := range data.Stores {
 		has := func(inputs []input, kinds ...string) bool {
 			return slices.ContainsFunc(inputs, func(i input) bool { return slices.Contains(kinds, i.Kind) })
@@ -762,6 +769,14 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 				}
 			}
 		}
+		if s.List != nil {
+			for _, layer := range []string{"dal", "service", "handler"} {
+				path := "internal/" + layer + "/" + s.File + ".get_gen.go"
+				if err := render(path, layer+"-list", value); err != nil {
+					return err
+				}
+			}
+		}
 		if s.Delete != nil {
 			for _, layer := range []string{"service", "handler"} {
 				// The dot keeps this apart from any entity's file.
@@ -772,7 +787,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			}
 		}
 		for _, layer := range []string{"dac", "dal", "service", "handler"} {
-			if s.Create == nil && (layer == "handler" || layer == "service" && s.Delete == nil && s.Update == nil) {
+			if s.Create == nil && (layer == "handler" || layer == "service" && s.Delete == nil && s.Update == nil && s.List == nil) {
 				continue
 			}
 			if err := render("internal/"+layer+"/"+s.File+"_gen.go", layer, value); err != nil {
@@ -783,7 +798,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

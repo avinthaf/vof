@@ -11,6 +11,7 @@ import (
 
 // NotificationStore is what the service needs from Notification storage.
 type NotificationStore interface {
+	ReadNotifications(ctx context.Context, owner int64, after *domain.Position, limit int) ([]domain.Notification, *domain.Position, error)
 }
 
 // CreateAssigneeTaskNotificationStore is what create-assignee-task-notification saves through.

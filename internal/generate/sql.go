@@ -235,6 +235,15 @@ func migration(m *model.Model) string {
 		drops = append(drops, "DROP TABLE vof_outbox;\n")
 	}
 
+	for _, l := range m.Lists {
+		if l.OrderBy != nil {
+			owner := snake(l.Owner.Name) + "_id"
+			fmt.Fprintf(&indexes, "CREATE INDEX %s ON %s (%s, %s, id);\n",
+				limited(fmt.Sprintf("%s_%s_%s_idx", snake(l.Entity.Plural), owner, snake(l.OrderBy.Name))),
+				ident(l.Entity.Plural), owner, ident(l.OrderBy.Name))
+		}
+	}
+
 	up := "-- +goose Up\n" + strings.Join(tables, "\n")
 	for _, block := range []string{constraints.String(), indexes.String()} {
 		if block != "" {

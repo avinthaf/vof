@@ -30,7 +30,7 @@ package dac
 
 import (
 	"context"
-{{if or .Create .Update .Inserts}}
+{{if or .Create .Update .Inserts .List}}
 	"{{.Module}}/internal/domain"
 {{end}})
 
@@ -56,6 +56,9 @@ type {{.Name}}Store interface {
 {{- end}}
 {{- if .Exists}}
 	Exists(ctx context.Context, id int64) (bool, error)
+{{- end}}
+{{- with .List}}
+	{{.Method}}(ctx context.Context, owner int64, after *domain.Position, limit int) ([]domain.{{$.Name}}, *domain.Position, error)
 {{- end}}
 {{- with .Update}}
 	Find(ctx context.Context, id int64) (domain.{{$.Name}}, bool, error)
@@ -83,7 +86,9 @@ type {{.Method}}Store interface {
 package dal
 
 import (
+{{- if or .Create .Update .SignIn .Getters .Texts .Setters .Delete .Exists .Inserts}}
 	"context"
+{{- end}}
 {{- if or .Create .Update .SignIn .Getters .Texts .Delete .PgErrors}}
 	"errors"
 {{- end}}
@@ -322,6 +327,7 @@ import (
 
 type querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
@@ -357,7 +363,9 @@ func (t *Transactor) InTx(ctx context.Context, fn func(ctx context.Context) erro
 package service
 
 import (
+{{- if .Create}}
 	"context"
+{{- end}}
 {{- if .InputTimes}}
 	"time"
 {{- end}}
@@ -1091,6 +1099,9 @@ func fail(w http.ResponseWriter, err error) {
 	var missing domain.Missing
 	var forbidden domain.Forbidden
 	var notFound domain.NotFound
+{{- if .Lists}}
+	var invalid domain.Invalid
+{{- end}}
 	status, message := http.StatusInternalServerError, "something went wrong"
 	switch {
 	case errors.As(err, &conflict):
@@ -1099,6 +1110,10 @@ func fail(w http.ResponseWriter, err error) {
 		status, message = http.StatusForbidden, forbidden.Error()
 	case errors.As(err, &notFound):
 		status, message = http.StatusNotFound, notFound.Error()
+{{- if .Lists}}
+	case errors.As(err, &invalid):
+		status, message = http.StatusBadRequest, invalid.Error()
+{{- end}}
 	case errors.As(err, &missing):
 		status, message = http.StatusUnprocessableEntity, missing.Error()
 	default:
@@ -1452,6 +1467,10 @@ func main() {
 {{- if .Create}}
 	mux.HandleFunc("POST {{.Create.Path}}", {{if .Create.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Create.Method}}(
 		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}{{if .Triggers}}, outbox{{end}}))){{if .Create.Current}}){{end}}
+{{- end}}
+{{- if .List}}
+	mux.HandleFunc("GET {{.List.Path}}", handler.RequireSignIn(signIn, handler.{{.List.Method}}(
+		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}{{if .Triggers}}, outbox{{end}}))))
 {{- end}}
 {{- if .Update}}
 	mux.HandleFunc("PATCH {{.Update.Path}}", {{if .Update.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Update.Method}}(

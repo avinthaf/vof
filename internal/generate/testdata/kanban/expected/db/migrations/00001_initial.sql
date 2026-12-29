@@ -63,6 +63,7 @@ CREATE INDEX tasks_team_id_idx ON tasks (team_id);
 CREATE INDEX vof_sessions_user_id_idx ON vof_sessions (user_id);
 CREATE INDEX vof_outbox_ready_idx ON vof_outbox (id)
     WHERE done_at IS NULL AND failed_at IS NULL;
+CREATE INDEX notifications_recipient_id_created_at_idx ON notifications (recipient_id, created_at, id);
 
 ALTER TABLE users ADD CONSTRAINT users_id_team_id_key UNIQUE (id, team_id);
 -- TASK ENTITY RULE-001

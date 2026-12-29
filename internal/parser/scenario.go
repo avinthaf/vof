@@ -30,6 +30,7 @@ type Scenario struct {
 	Label   string      // from a "(NAME)" line above the block
 	Others  []*Scenario // later blocks in the same file
 	When    *When       // set for a "when" file, which has nothing else
+	Get     *Get        // set for a "get" file, which has nothing else
 	Line    int
 }
 
@@ -108,6 +109,9 @@ func ParseScenario(path, src string) (*Scenario, error) {
 		return nil, fmt.Errorf("%s: the file is empty", path)
 	}
 
+	if all[0][0].text == "get" {
+		return parseGet(path, name, all)
+	}
 	if all[0][0].text == "when" {
 		return parseWhen(path, name, all)
 	}

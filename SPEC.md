@@ -583,6 +583,52 @@ A task links to users twice. So `via entity.task.reporter` picks one.
 
 A failed check about `current entity.user` returns `403 Forbidden`. Other checks return `409`.
 
+### Listing records
+
+```
+get entity.notifications for current entity.user
+    limit to page-size with default 20 and at most 100,
+    starting after cursor,
+    order by entity.notification.created-at descending
+```
+
+This builds `GET /notifications`. No session returns `401`. No records returns an empty list.
+
+#### Whose records
+
+`for current entity.user` lists the records linked to you. So no `check` is needed.
+
+`for current entity.team` lists your team's records. With no team, the list is empty.
+
+Some entities link to the same place twice. Then add `via entity.task.assignee`.
+
+#### Pages
+
+```
+GET /notifications?pageSize=20&cursor=abc123
+{"items": [...], "nextCursor": null}
+```
+
+`pageSize` outside the limit returns `400`. The defaults are 20, and 100 at most.
+
+`starting after cursor` adds `nextCursor`. The first request sends none, and `null` means the end.
+
+A cursor remembers the last record. New records don't make any repeat or get skipped.
+
+Without that line, only the first page can be read.
+
+#### Order
+
+`order by` names a required field, then `ascending` or `descending`.
+
+Records with the same value are ordered by ID. Without `order by`, the newest come first.
+
+#### Not supported yet
+
+- Filtering, or ordering by two fields or an optional one.
+- Two `get` files for one entity.
+- A list without `for current`.
+
 ### Reacting to a change
 
 A `when` file runs after something changes. No one sends it a request.
@@ -727,7 +773,7 @@ A scenario adds the DAC, DAL, service and handler code it needs.
 
 Build removes generated files that are no longer needed. Run `go mod tidy` afterwards.
 
-The compiler builds sign-in, `create`, `update`, `delete`, `link`, `check` and `when`.
+The compiler builds sign-in, `create`, `update`, `get`, `delete`, `link`, `check` and `when`.
 
 It does not build these yet:
 
@@ -738,7 +784,7 @@ It does not build these yet:
 - moving a record that is already linked
 - filling a many-to-many link
 
-For now, a request scenario needs one `create`, `update` or `delete` line.
+For now, a request scenario needs one `create`, `update`, `delete` or `get` line.
 
 An `update` file may hold several blocks, with one `update` line each.
 

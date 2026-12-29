@@ -27,7 +27,7 @@
     },
     {
       "name": "keyword.control.vof",
-      "match": "(?<![\\w.-])(when|check|then|otherwise|do nothing|is set|is not|is)(\\([^)]*\\))?(?![\\w-])"
+      "match": "(?<![\\w.-])(when|check|then|otherwise|do nothing|is set|is not|is|limit to|starting after|order by|descending|ascending|for)(\\([^)]*\\))?(?![\\w-])"
     },
     {
       "name": "keyword.control.vof",
@@ -35,7 +35,7 @@
     },
     {
       "name": "entity.name.function.vof",
-      "match": "(?<![\\w.-])(create|delete|link|unlink|update|authenticates)(?![\\w-])"
+      "match": "(?<![\\w.-])(get|create|delete|link|unlink|update|authenticates)(?![\\w-])"
     },
     {
       "name": "storage.modifier.vof",

@@ -57,6 +57,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", handler.SignIn(signIn))
 	mux.HandleFunc("POST /logout", handler.SignOut(signIn))
+	mux.HandleFunc("GET /notifications", handler.RequireSignIn(signIn, handler.ReadNotifications(
+		service.NewNotificationService(notifications))))
 	mux.HandleFunc("POST /tasks", handler.RequireSignIn(signIn, handler.CreateTask(
 		service.NewTaskService(tasks, users, teams, transactor, outbox))))
 	mux.HandleFunc("PATCH /tasks/{id}", handler.RequireSignIn(signIn, handler.UpdateTask(

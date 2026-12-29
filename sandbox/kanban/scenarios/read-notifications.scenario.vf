@@ -1,0 +1,6 @@
+get entity.notifications for current entity.user
+    limit to page-size with default 20 and at most 100,
+    starting after cursor,
+    order by entity.notification.created-at descending
+
+# Return an empty list if no notifications

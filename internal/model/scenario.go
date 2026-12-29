@@ -119,6 +119,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 	seen := map[string]string{} // entity to scenario path
 	deleted := map[string]string{}
 	updated := map[string]string{}
+	listed := map[string]string{}
 	names := map[string]string{}
 	var whens []*parser.Scenario
 	for _, s := range scenarios {
@@ -128,6 +129,15 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 
 		if s.When != nil {
 			whens = append(whens, s)
+			continue
+		}
+		if s.Get != nil {
+			if first, ok := names[s.Name]; ok {
+				fail(s.Line, "the scenario name is already used by %s", first)
+				continue
+			}
+			names[s.Name] = s.Path
+			m.addList(s, listed, fail)
 			continue
 		}
 

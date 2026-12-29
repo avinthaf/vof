@@ -44,6 +44,7 @@ func fail(w http.ResponseWriter, err error) {
 	var missing domain.Missing
 	var forbidden domain.Forbidden
 	var notFound domain.NotFound
+	var invalid domain.Invalid
 	status, message := http.StatusInternalServerError, "something went wrong"
 	switch {
 	case errors.As(err, &conflict):
@@ -52,6 +53,8 @@ func fail(w http.ResponseWriter, err error) {
 		status, message = http.StatusForbidden, forbidden.Error()
 	case errors.As(err, &notFound):
 		status, message = http.StatusNotFound, notFound.Error()
+	case errors.As(err, &invalid):
+		status, message = http.StatusBadRequest, invalid.Error()
 	case errors.As(err, &missing):
 		status, message = http.StatusUnprocessableEntity, missing.Error()
 	default:
