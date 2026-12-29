@@ -84,8 +84,8 @@ func (p *sentence) parse() error {
 	if p.accept("--plural") {
 		return p.plural()
 	}
-	if p.accept("deleting") {
-		return p.deleteRule()
+	if p.peek() == "deleting" {
+		return p.fail(`write "on delete remove", "clear" or "block" after the link instead`)
 	}
 	if err := p.expect("one"); err != nil {
 		return err
@@ -171,7 +171,7 @@ func (p *sentence) ruleOtherwise() error {
 // plural reads: --plural=<word>
 func (p *sentence) plural() error {
 	f := p.file
-	if f.Plural != "" || f.SignIn != nil || len(f.Fields)+len(f.Relations)+len(f.Deletes) > 0 {
+	if f.Plural != "" || f.SignIn != nil || len(f.Fields)+len(f.Relations) > 0 {
 		p.pos--
 		return p.fail("--plural goes once, at the top of the file")
 	}
@@ -221,38 +221,6 @@ func (p *sentence) subject() error {
 	return nil
 }
 
-func (p *sentence) deleteRule() error {
-	if err := p.expect("one"); err != nil {
-		return err
-	}
-	if err := p.subject(); err != nil {
-		return err
-	}
-
-	rule := DeleteRule{Line: p.tokens[0].line}
-	switch {
-	case p.accept("is", "blocked", "by"):
-		rule.Action = "block"
-	case p.accept("unlinks"):
-		rule.Action = "unlink"
-	case p.accept("deletes"):
-		rule.Action = "delete"
-	default:
-		return p.fail(`expected "is blocked by", "unlinks" or "deletes"`)
-	}
-
-	if err := p.expect("its"); err != nil {
-		return err
-	}
-	target, err := p.entity()
-	if err != nil {
-		return err
-	}
-	rule.Target = target
-	p.file.Deletes = append(p.file.Deletes, rule)
-	return p.end()
-}
-
 // items reads a list of fields and single links.
 // Commas or new lines separate them.
 // Nothing is kept unless the whole sentence is valid.
@@ -285,7 +253,7 @@ func (p *sentence) items(optional bool) error {
 	return nil
 }
 
-// link reads: one entity.<other> [with fieldname <name>]
+// link reads: one entity.<other> [with fieldname <name>] [on delete <action>]
 func (p *sentence) link(optional bool) (Relation, error) {
 	r := Relation{Optional: optional, Line: p.tokens[p.pos].line}
 	p.pos++
@@ -299,6 +267,13 @@ func (p *sentence) link(optional bool) (Relation, error) {
 			return r, p.fail("expected a link name")
 		}
 		r.Name = name
+		p.pos++
+	}
+	if p.accept("on", "delete") {
+		if !slices.Contains([]string{"block", "remove", "clear"}, p.peek()) {
+			return r, p.fail(`expected "block", "remove" or "clear"`)
+		}
+		r.OnDelete = p.peek()
 		p.pos++
 	}
 	return r, nil

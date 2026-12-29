@@ -35,11 +35,11 @@
     },
     {
       "name": "entity.name.function.kahn",
-      "match": "(?<![\\w.-])(create|delete|deleting|deletes|link|unlink|unlinks|update|authenticates)(?![\\w-])"
+      "match": "(?<![\\w.-])(create|delete|link|unlink|update|authenticates)(?![\\w-])"
     },
     {
       "name": "storage.modifier.kahn",
-      "match": "(?<![\\w.-])(has|have|may|unique|many|no|with default|with fieldname|with|at most|at least|default|belongs to)(?![\\w-])"
+      "match": "(?<![\\w.-])(has|have|may|unique|many|no|with default|with fieldname|with|at most|at least|default|belongs to|on delete (?:block|remove|clear))(?![\\w-])"
     },
     {
       "name": "constant.language.kahn",
@@ -51,7 +51,7 @@
     },
     {
       "name": "meta.glue.kahn",
-      "match": "(?<![\\w.-])(one|the|to|via|and|as|is|its|blocked|by|from|characters)(?![\\w-])"
+      "match": "(?<![\\w.-])(one|the|to|via|and|as|is|its|from|characters)(?![\\w-])"
     },
     {
       "name": "constant.numeric.kahn",

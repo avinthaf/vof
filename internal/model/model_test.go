@@ -52,7 +52,7 @@ func TestManySideOnlyWarns(t *testing.T) {
 func TestManyToManyAndDeleteRule(t *testing.T) {
 	m, _, err := build(t, map[string]string{
 		"user": "one entity.user has many entity.teams",
-		"team": "one entity.team has many entity.users\ndeleting one entity.team unlinks its entity.users",
+		"team": "one entity.team has many entity.users",
 	})
 	if err != nil || len(m.ManyToMany) != 1 || m.ManyToMany[0] != (ManyToMany{A: "team", B: "user", NeedA: true, NeedB: true}) {
 		t.Fatal(m, err)
@@ -61,8 +61,8 @@ func TestManyToManyAndDeleteRule(t *testing.T) {
 
 func TestDeleteRuleChangesReference(t *testing.T) {
 	m, _, err := build(t, map[string]string{
-		"post": "one entity.post has one entity.user",
-		"user": "deleting one entity.user deletes its entity.posts",
+		"post": "one entity.post has one entity.user on delete remove",
+		"user": "one entity.user has name",
 	})
 	if err != nil || m.Entities[0].References[0].OnDelete != "delete" {
 		t.Fatal(m, err)
@@ -80,9 +80,7 @@ func TestErrors(t *testing.T) {
 		{"one entity.user has one entity.team\none entity.user has many entity.teams", "", "contradicts"},
 		{"one entity.user has one entity.team", "one entity.team has one entity.user", "one-to-one"},
 		{"one entity.user has team\none entity.user has one entity.team", "", "is used twice"},
-		{"one entity.user has one entity.team", "deleting one entity.team unlinks its entity.users", `cannot use "unlinks"`},
-		{"", "deleting one entity.team deletes its entity.users", "point to it"},
-		{"one entity.user has many entity.teams", "one entity.team has many entity.users\ndeleting one entity.team deletes its entity.users", "only removes links"},
+		{"one entity.user has one entity.team on delete clear", "one entity.team has name", "on delete clear"},
 	}
 	for _, c := range cases {
 		_, _, err := build(t, map[string]string{"user": c.user, "team": c.team})

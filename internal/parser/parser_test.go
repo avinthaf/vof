@@ -35,7 +35,7 @@ func TestWrappedFieldsLimitsAndDeletes(t *testing.T) {
 one entity.user may have
   nickname with at least 2 and at most 30 characters,
   birthday as date
-deleting one entity.user unlinks its entity.posts`
+one entity.user may have one entity.team on delete clear`
 
 	f, err := Parse("user.entity.kh", src)
 	if err != nil {
@@ -45,8 +45,8 @@ deleting one entity.user unlinks its entity.posts`
 		!f.Fields[1].Optional || f.Fields[1].Line != 4 {
 		t.Errorf("fields: got %+v", f.Fields)
 	}
-	if len(f.Deletes) != 1 || f.Deletes[0].Action != "unlink" {
-		t.Errorf("deletes: got %+v", f.Deletes)
+	if len(f.Relations) != 1 || f.Relations[0].OnDelete != "clear" {
+		t.Errorf("links: got %+v", f.Relations)
 	}
 }
 
@@ -74,15 +74,17 @@ one entity.task may have
 
 func TestErrors(t *testing.T) {
 	cases := map[string]string{
-		"a entity.user has name":                    `1:1: expected "one"`,
-		"one entity.team has name":                  "1:5: this file can only define entity.user",
-		"one entity.user owns name":                 `expected "has" or "may have"`,
-		"one entity.user has name\n--plural=people": "at the top",
-		"one entity.user has age as integer":        "expected a type",
-		"one entity.user has name of 3":             "unexpected words",
-		"one entity.user has name,":                 "expected a field name",
-		"one entity.user has name with at most 5":   `expected "characters"`,
-		"one entity.user has id":                    "expected a field name",
+		"a entity.user has name":                             `1:1: expected "one"`,
+		"one entity.team has name":                           "1:5: this file can only define entity.user",
+		"one entity.user owns name":                          `expected "has" or "may have"`,
+		"one entity.user has name\n--plural=people":          "at the top",
+		"one entity.user has age as integer":                 "expected a type",
+		"one entity.user has name of 3":                      "unexpected words",
+		"one entity.user has name,":                          "expected a field name",
+		"one entity.user has name with at most 5":            `expected "characters"`,
+		"one entity.user has id":                             "expected a field name",
+		"deleting one entity.user deletes its x":             "on delete",
+		"one entity.user has one entity.team on delete drop": `expected "block"`,
 	}
 	for src, want := range cases {
 		_, err := Parse("user.entity.kh", src)

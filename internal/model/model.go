@@ -95,7 +95,6 @@ func Build(files []*parser.File) (*Model, []string, error) {
 	b.addRelations(files)
 	b.resolve()
 	b.addSignIn(files)
-	b.addDeleteRules(files)
 	if len(b.errs) == 0 {
 		b.addRules(files)
 	}
@@ -198,6 +197,10 @@ func (b *builder) addRelations(files []*parser.File) {
 				continue
 			}
 			r.Name = cmp.Or(r.Name, target)
+			if r.OnDelete == "clear" && !r.Optional {
+				b.fail(at, `cannot use "on delete clear": every %s must have its %s`, f.Entity, r.Name)
+				continue
+			}
 			i := slices.IndexFunc(b.one[key], func(c claim) bool { return c.Name == r.Name })
 			if i >= 0 {
 				b.fail(at, "this relationship is already stated at %s", b.one[key][i].at)
@@ -207,6 +210,9 @@ func (b *builder) addRelations(files []*parser.File) {
 		}
 	}
 }
+
+// onDelete turns the wording into what happens to the record holding a link.
+var onDelete = map[string]string{"": "block", "block": "block", "remove": "delete", "clear": "unlink"}
 
 // resolve turns the sentences into foreign keys and many-to-many links.
 func (b *builder) resolve() {
@@ -228,7 +234,7 @@ func (b *builder) resolve() {
 		from := b.entities[key.from]
 		for _, c := range claims {
 			from.References = append(from.References,
-				Reference{Name: c.Name, Target: key.to, Optional: c.Optional, OnDelete: "block"})
+				Reference{Name: c.Name, Target: key.to, Optional: c.Optional, OnDelete: onDelete[c.OnDelete]})
 		}
 	}
 
@@ -326,49 +332,6 @@ func (b *builder) addSignIn(files []*parser.File) {
 			}
 		}
 		e.SignIn = f.SignIn.Field
-	}
-}
-
-func (b *builder) addDeleteRules(files []*parser.File) {
-	seen := map[pair]string{}
-	for _, f := range files {
-		for _, d := range f.Deletes {
-			at := fmt.Sprintf("%s:%d", f.Path, d.Line)
-			target, ok := b.lookup(at, d.Target, true)
-			if !ok {
-				continue
-			}
-			key := pair{f.Entity, target}
-			if first, ok := seen[key]; ok {
-				b.fail(at, "a delete rule is already stated at %s", first)
-				continue
-			}
-			seen[key] = at
-
-			if b.links[key] || b.links[pair{target, f.Entity}] {
-				if d.Action != "unlink" {
-					b.fail(at, `many-to-many only removes links, so use "unlinks"`)
-				}
-				continue
-			}
-
-			child := b.entities[target]
-			points := func(r Reference) bool { return r.Target == f.Entity }
-			i := slices.IndexFunc(child.References, points)
-			if i >= 0 && slices.ContainsFunc(child.References[i+1:], points) {
-				b.fail(at, "several links point here, and delete rules cannot pick one yet")
-				continue
-			}
-			if i < 0 {
-				b.fail(at, "entity.%s has no %s that point to it", f.Entity, d.Target)
-				continue
-			}
-			if d.Action == "unlink" && !child.References[i].Optional {
-				b.fail(at, `cannot use "unlinks": every %s must have one %s`, target, f.Entity)
-				continue
-			}
-			child.References[i].OnDelete = d.Action
-		}
 	}
 }
 

@@ -9,7 +9,6 @@ type File struct {
 	SignIn    *SignIn
 	Fields    []Field
 	Relations []Relation
-	Deletes   []DeleteRule
 	Rules     []Rule
 }
 
@@ -40,6 +39,7 @@ type Field struct {
 type Relation struct {
 	Target   string // plural when Many is true, as written
 	Name     string // from "with fieldname", or empty
+	OnDelete string // "block", "remove", "clear", or empty when not stated
 	Many     bool
 	Optional bool
 	Line     int
@@ -49,11 +49,4 @@ type Relation struct {
 type SignIn struct {
 	Field string // the field typed next to the password
 	Line  int
-}
-
-// DeleteRule says what happens to related records on delete.
-type DeleteRule struct {
-	Action string // "block", "unlink" or "delete"
-	Target string // plural, as written
-	Line   int
 }

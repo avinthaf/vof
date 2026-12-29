@@ -57,11 +57,10 @@ Write an entity name as singular after `one` and `the`. Write it as plural after
 
 ```
 one entity.<name> [has | may have] <field> [, <field>]
-one entity.<name> [has | may have] one entity.<other> [with fieldname <link>]
+one entity.<name> [has | may have] one entity.<other> [with fieldname <link>] [on delete <block | remove | clear>]
 one entity.<name> [has | may have] many entity.<others>
 --plural=<word>
 one entity.<name> authenticates with <field> and password
-deleting one entity.<name> [is blocked by | unlinks | deletes] its entity.<others>
 [(<rule>)]
 check <link> belongs to the entity.<other>
 otherwise fail with "<message>"
@@ -299,29 +298,25 @@ A request that needs sign-in, without a session, returns `401` **(proposed)**.
 
 ### Delete behaviour
 
-Write it in the file of the entity being deleted. Every delete scenario follows it.
+Write it on the link. It says what happens when the linked record is deleted.
 
 ```
-deleting one entity.organization unlinks its entity.users
+one entity.notification has one entity.user with fieldname recipient on delete remove
 ```
 
-| Wording | Result |
+Deleting that user removes their notifications.
+
+| Wording | When the linked record is deleted |
 |---|---|
-| `is blocked by its entity.users` | delete fails while users exist |
-| `unlinks its entity.users` | users stay, with no organization |
-| `deletes its entity.users` | users are deleted too |
+| `on delete block` | the delete is refused |
+| `on delete remove` | this record is deleted too |
+| `on delete clear` | this record stays, with an empty link |
 
-Blocking is the default for one-to-many relationships.
+`block` is the default.
 
-Using `unlinks` on a required relationship is a build error.
+`clear` on a required link is a build error.
 
 A `has many` side always has records, so blocking means it can never be deleted.
-
-To allow deleting it, use `unlinks` or `deletes`:
-
-```
-deleting one entity.team unlinks its entity.users
-```
 
 In many-to-many, deleting either side removes only the links.
 
@@ -697,7 +692,6 @@ A default only works on an enum, or `now` on a `datetime`.
 
 Two entities cannot link to each other, even with named links.
 
-A named link cannot have a delete rule when several point to one entity.
 
 Steps 6 and 7 below are not built either.
 
@@ -731,7 +725,7 @@ The build never changes a database. You review and apply migrations yourself **(
 | A `check` with no matching `otherwise` | error |
 | Two rules in one entity share a name | error |
 | `password` missing when creating an entity that authenticates | error |
-| `unlinks` used on a required relationship | error |
+| `on delete clear` on a required link | error |
 | A scenario creates a `has many` record and adds nothing to it | error |
 | Unique `text` field with no `at most` limit | error |
 | Relationship stated from the `many` side only | warning |
@@ -744,7 +738,6 @@ The editor will suggest entities after `entity.`. It will offer to create missin
 
 ## 12. Open questions
 
-- Does a delete rule cover every named link to an entity?
 - How do checks compare field values, such as a date or status?
 - How do you rename a field without losing its data?
 - Should a scenario say whether it has an HTTP endpoint?
