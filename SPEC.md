@@ -62,6 +62,9 @@ one entity.<name> [has | may have] many entity.<others>
 --plural=<word>
 one entity.<name> authenticates with <field> and password
 deleting one entity.<name> [is blocked by | unlinks | deletes] its entity.<others>
+[(<rule>)]
+check <link> belongs to the entity.<other>
+otherwise fail with "<message>"
 ```
 
 ### Plurals
@@ -309,6 +312,40 @@ deleting one entity.team unlinks its entity.users
 
 In many-to-many, deleting either side removes only the links.
 
+### Rules
+
+A rule is a fact that must stay true about every record.
+
+It lives in the entity file, so no scenario can forget it.
+
+```
+(RULE-001)
+check assignee belongs to the entity.team
+otherwise fail with "Assignee does not belong to this task's team."
+```
+
+Here the assignee must be on the task's team.
+
+In a rule, `the entity.team` means this record's team.
+
+Every request that creates or changes the record checks it. Scenarios don't mention it.
+
+A rule about an empty link is skipped. A task with no assignee passes.
+
+A broken rule returns `409 Conflict` with the message **(proposed)**.
+
+Moving a user can break a rule too. That move is refused while the tasks need them **(proposed)**.
+
+#### Rule names
+
+`(RULE-001)` goes on its own line, above the `check`. It names the `check` and `otherwise` pair.
+
+Errors and editor warnings call it `TASK ENTITY RULE-001`.
+
+Unnamed rules are numbered in order, from `001`, for each entity.
+
+Inserting a rule shifts the numbers of the rules after it.
+
 ## 5. Scenario files
 
 A scenario says what one request does. Its lines run from top to bottom.
@@ -318,9 +355,10 @@ A scenario says what one request does. Its lines run from top to bottom.
 ```
 check[(<name>)] current entity.<a> has [no | one] entity.<b>
 check[(<name>)] <link> belongs to current entity.<b>
+check[(<name>)] entity.<a> belongs to current entity.<b> [via entity.<a>.<link>]
 [then] create one entity.<a> [with <fields>]
 [then] update one entity.<a> [with <fields>]
-[then] delete one entity.<a>
+[then] delete [one] entity.<a>
 [then] [link | unlink] [current] entity.<a> [to | from] [current] entity.<b> [via entity.<a>.<link>]
 otherwise[(<name>)] fail with "<message>"
 ```
@@ -340,6 +378,8 @@ The entity in the first action line owns the method **(proposed)**.
 The whole scenario runs in one transaction **(proposed)**. Any failure undoes every change.
 
 A failed `check` returns `409 Conflict` with the message **(proposed)**.
+
+A failed ownership check returns `403 Forbidden`. See "Who a record belongs to".
 
 ### Checks and their messages
 
@@ -469,15 +509,31 @@ The compiler checks that the record exists. It also applies the entity file's ru
 
 A record never counts as a duplicate of itself. A missing record returns `404 Not Found`.
 
-### Deleting a record **(proposed)**
+### Deleting a record
 
 ```
-delete one entity.team
+check entity.task belongs to current entity.user via entity.task.reporter
+delete entity.task
+otherwise fail with "You do not have permission to delete this task."
 ```
 
-The caller says which record by its `Id`. The compiler checks that it exists.
+This builds `DELETE /tasks/{id}`. Success returns `204 No Content` **(proposed)**.
+
+An ID with no record returns `404 Not Found`.
 
 The entity file decides what happens to related records. A blocked delete returns `409 Conflict`.
+
+A delete with no `check` is open to anyone. The build warns **(proposed)**.
+
+### Who a record belongs to
+
+`entity.task belongs to current entity.user` means the task links to you.
+
+A task links to users twice. So `via entity.task.reporter` picks one.
+
+`entity.task belongs to current entity.team` means the task is your team's.
+
+A failed check about `current entity.user` returns `403 Forbidden`. Other checks return `409`.
 
 ### Where checks run
 
@@ -485,7 +541,7 @@ The entity file decides what happens to related records. A blocked delete return
 |---|---|
 | missing or invalid session | Presentation |
 | missing data, wrong type, format or limit | Presentation |
-| `check` lines, value already used, related record missing | Service |
+| `check` lines, rules, value already used, related record missing | Service |
 | final guard against duplicates | Database |
 
 ## 6. Example
@@ -566,17 +622,21 @@ A scenario adds the DAC, DAL, service and handler code it needs.
 
 Build removes generated files that are no longer needed. Run `go mod tidy` afterwards.
 
-The compiler builds sign-in, `create`, `link` and `check`.
+The compiler builds sign-in, `create`, `delete`, `link` and `check`.
 
 It does not build these yet:
 
-- `update`, `delete` and `unlink`
+- `update` and `unlink`
+- rules in entity files
+- a delete that could leave a `has many` side empty
 - moving a record that is already linked
 - filling a many-to-many link
 
-For now, a scenario needs exactly one `create` line.
+For now, a scenario needs exactly one `create` or `delete` line.
 
-Only one entity can authenticate. Each entity can have one create scenario.
+Only one entity can authenticate.
+
+Each entity can have one create scenario and one delete scenario.
 
 A default only works on an enum.
 
@@ -614,6 +674,7 @@ The build never changes a database. You review and apply migrations yourself **(
 | `current entity.x` with no single way to find it | error |
 | A default that is not in the enum list | error |
 | A `check` with no matching `otherwise` | error |
+| Two rules in one entity share a name | error |
 | `password` missing when creating an entity that authenticates | error |
 | `unlinks` used on a required relationship | error |
 | A scenario creates a `has many` record and adds nothing to it | error |

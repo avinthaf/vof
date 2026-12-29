@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -46,5 +47,32 @@ func (s *TaskStore) Create(ctx context.Context, record *domain.Task) error {
 			return domain.Missing("the assignee does not exist")
 		}
 	}
+	return err
+}
+
+// ReporterOf reads a link.
+// A missing record has no link.
+func (s *TaskStore) ReporterOf(ctx context.Context, id int64) (*int64, error) {
+	var linked *int64
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT reporter_id FROM tasks WHERE id = $1 FOR SHARE`, id).Scan(&linked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return linked, err
+}
+
+// Lock finds the record and holds it until the request ends.
+func (s *TaskStore) Lock(ctx context.Context, id int64) (bool, error) {
+	var found int64
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT id FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Delete removes the record.
+func (s *TaskStore) Delete(ctx context.Context, id int64) error {
+	_, err := conn(ctx, s.db).Exec(ctx, `DELETE FROM tasks WHERE id = $1`, id)
 	return err
 }

@@ -13,6 +13,16 @@ func (c Conflict) Error() string { return string(c) }
 type Missing string
 
 func (m Missing) Error() string { return string(m) }
+
+// Forbidden means this caller is not allowed to do that.
+type Forbidden string
+
+func (f Forbidden) Error() string { return string(f) }
+
+// NotFound means there is no record with that ID.
+type NotFound string
+
+func (n NotFound) Error() string { return string(n) }
 {{end}}
 
 {{define "dac"}}// Package dac holds the data access contracts.
@@ -47,6 +57,10 @@ type {{.Name}}Store interface {
 {{- if .Exists}}
 	Exists(ctx context.Context, id int64) (bool, error)
 {{- end}}
+{{- if .Delete}}
+	Lock(ctx context.Context, id int64) (bool, error)
+	Delete(ctx context.Context, id int64) error
+{{- end}}
 }
 {{end}}
 
@@ -55,13 +69,14 @@ package dal
 
 import (
 	"context"
-{{- if or .Create .SignIn .Getters .Texts}}
+{{- if or .Create .SignIn .Getters .Texts .Delete}}
 	"errors"
 {{- end}}
 
-{{if or .SignIn .Getters .Texts}}	"github.com/jackc/pgx/v5"
+{{if or .SignIn .Getters .Texts .Delete}}	"github.com/jackc/pgx/v5"
 {{end}}	"github.com/jackc/pgx/v5/pgxpool"
-{{- if .Create}}
+{{- $blocked := false}}{{with .Delete}}{{if .Blockers}}{{$blocked = true}}{{end}}{{end}}
+{{- if or .Create $blocked}}
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"{{.Module}}/internal/domain"
@@ -160,6 +175,34 @@ func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id, linked int64) err
 	_, err := conn(ctx, s.db).Exec(ctx, ~{{.Query}}~, id, linked)
 	return err
 }
+{{end}}{{- with .Delete}}
+// Lock finds the record and holds it until the request ends.
+func (s *{{$.Name}}Store) Lock(ctx context.Context, id int64) (bool, error) {
+	var found int64
+	err := conn(ctx, s.db).QueryRow(ctx, ~SELECT id FROM {{.Table}} WHERE id = $1 FOR UPDATE~, id).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Delete removes the record.
+func (s *{{$.Name}}Store) Delete(ctx context.Context, id int64) error {
+	_, err := conn(ctx, s.db).Exec(ctx, ~DELETE FROM {{.Table}} WHERE id = $1~, id)
+{{- if .Blockers}}
+
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.ConstraintName {
+{{- range .Blockers}}
+		case "{{.Constraint}}":
+			return domain.Conflict("{{.Message}}")
+{{- end}}
+		}
+	}
+{{- end}}
+	return err
+}
 {{end}}{{end}}
 
 {{define "dac-tx"}}package dac
@@ -223,42 +266,45 @@ import (
 {{- if .InputTimes}}
 	"time"
 {{- end}}
-{{if .Create.Password}}
+{{if .Create}}{{if .Create.Password}}
 	"golang.org/x/crypto/bcrypt"
-{{end}}
+{{end}}{{end}}
 	"{{.Module}}/internal/dac"
+{{- if .Create}}
 	"{{.Module}}/internal/domain"
+{{- end}}
 )
 
-// {{.Create.Method}}Input is what the {{.Create.Method}} scenario receives.
-type {{.Create.Method}}Input struct {
-{{- range .Create.Inputs}}
+{{with .Create}}
+// {{.Method}}Input is what the {{.Method}} scenario receives.
+type {{.Method}}Input struct {
+{{- range .Inputs}}
 	{{.Name}} {{.Type}}
 {{- end}}
-{{- if .Create.Password}}
+{{- if .Password}}
 	Password string
 {{- end}}
-{{- if .Create.Current}}
-	{{.Create.Current}} int64 // who sent the request
+{{- if .Current}}
+	{{.Current}} int64 // who sent the request
 {{- end}}
 }
-
+{{end}}
 // {{.Name}}Service runs the {{.Name}} scenarios.
 type {{.Name}}Service struct {
 	store dac.{{.Name}}Store
-{{- range .Create.Deps}}
+{{- range .Deps}}
 	{{.Var}} dac.{{.Target}}Store
 {{- end}}
-{{- if .Create.Tx}}
+{{- if .Tx}}
 	tx dac.Transactor
 {{- end}}
 }
 
 // New{{.Name}}Service returns a service that uses the given stores.
-func New{{.Name}}Service(store dac.{{.Name}}Store{{range .Create.Deps}}, {{.Var}} dac.{{.Target}}Store{{end}}{{if .Create.Tx}}, tx dac.Transactor{{end}}) *{{.Name}}Service {
-	return &{{.Name}}Service{store: store{{range .Create.Deps}}, {{.Var}}: {{.Var}}{{end}}{{if .Create.Tx}}, tx: tx{{end}}}
+func New{{.Name}}Service(store dac.{{.Name}}Store{{range .Deps}}, {{.Var}} dac.{{.Target}}Store{{end}}{{if .Tx}}, tx dac.Transactor{{end}}) *{{.Name}}Service {
+	return &{{.Name}}Service{store: store{{range .Deps}}, {{.Var}}: {{.Var}}{{end}}{{if .Tx}}, tx: tx{{end}}}
 }
-{{if .Create.Tx}}
+{{if .Create}}{{if .Create.Tx}}
 // {{.Create.Method}} runs the whole scenario in one transaction.
 func (s *{{.Name}}Service) {{.Create.Method}}(ctx context.Context, in {{.Create.Method}}Input) (domain.{{.Name}}, error) {
 	var record domain.{{.Name}}
@@ -380,7 +426,100 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 {{- end}}
 	return record, nil
 }
-{{end}}
+{{end}}{{end}}
+
+{{define "service-delete"}}package service
+
+import (
+	"context"
+
+	"{{.Module}}/internal/domain"
+)
+{{with .Delete}}
+// {{.Method}} runs the whole scenario in one transaction.
+func (s *{{$.Name}}Service) {{.Method}}(ctx context.Context, id int64{{if .Current}}, {{.Current}} int64{{end}}) error {
+	return s.tx.InTx(ctx, func(ctx context.Context) error {
+		return s.{{.Inner}}(ctx, id{{if .Current}}, {{.Current}}{{end}})
+	})
+}
+
+// {{.Inner}} checks the caller and removes the record.
+func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64{{if .Current}}, {{.Current}} int64{{end}}) error {
+	if found, err := s.store.Lock(ctx, id); err != nil {
+		return err
+	} else if !found {
+		return domain.NotFound("there is no {{$.File}} with that ID")
+	}
+{{- $current := .Current}}
+{{- range .Checks}}
+{{- if .Record}}
+	{
+		theirs, err := s.store.{{.Record}}(ctx, id)
+		if err != nil {
+			return err
+		}
+{{- if .Self}}
+		if theirs == nil || *theirs != {{$current}} {
+{{- else}}
+		mine, err := s.{{.Dep}}.{{.Method}}(ctx, {{$current}})
+		if err != nil {
+			return err
+		}
+		if mine == nil || theirs == nil || *mine != *theirs {
+{{- end}}
+{{- range .Lookups}}
+			{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, {{$current}})
+			if err != nil {
+				return err
+			}
+{{- end}}
+			return domain.Forbidden({{.Message}})
+		}
+	}
+{{- else}}
+	if linked, err := s.{{.Dep}}.{{.Method}}(ctx, {{$current}}); err != nil {
+		return err
+	} else if linked {{.Fails}} {
+{{- range .Lookups}}
+		{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, {{$current}})
+		if err != nil {
+			return err
+		}
+{{- end}}
+		return domain.Conflict({{.Message}})
+	}
+{{- end}}
+{{- end}}
+	return s.store.Delete(ctx, id)
+}
+{{end}}{{end}}
+
+{{define "handler-delete"}}package handler
+
+import (
+	"net/http"
+	"strconv"
+
+	"{{.Module}}/internal/domain"
+	"{{.Module}}/internal/service"
+)
+{{with .Delete}}
+// {{.Method}} handles DELETE {{.Path}}.
+func {{.Method}}(s *service.{{$.Name}}Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			fail(w, domain.NotFound("there is no {{$.File}} with that ID"))
+			return
+		}
+		if err := s.{{.Method}}(r.Context(), id{{if .Current}}, signedIn(r){{end}}); err != nil {
+			fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+{{end}}{{end}}
 
 {{define "handler"}}// Package handler turns HTTP requests into service calls.
 package handler
@@ -537,10 +676,16 @@ func reply(w http.ResponseWriter, status int, body any) {
 func fail(w http.ResponseWriter, err error) {
 	var conflict domain.Conflict
 	var missing domain.Missing
+	var forbidden domain.Forbidden
+	var notFound domain.NotFound
 	status, message := http.StatusInternalServerError, "something went wrong"
 	switch {
 	case errors.As(err, &conflict):
 		status, message = http.StatusConflict, conflict.Error()
+	case errors.As(err, &forbidden):
+		status, message = http.StatusForbidden, forbidden.Error()
+	case errors.As(err, &notFound):
+		status, message = http.StatusNotFound, notFound.Error()
 	case errors.As(err, &missing):
 		status, message = http.StatusUnprocessableEntity, missing.Error()
 	default:
@@ -882,7 +1027,11 @@ func main() {
 {{- range .Stores}}
 {{- if .Create}}
 	mux.HandleFunc("POST {{.Create.Path}}", {{if .Create.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Create.Method}}(
-		service.New{{.Name}}Service({{.Var}}{{range .Create.Deps}}, {{.Var}}{{end}}{{if .Create.Tx}}, transactor{{end}}))){{if .Create.Current}}){{end}}
+		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}))){{if .Create.Current}}){{end}}
+{{- end}}
+{{- if .Delete}}
+	mux.HandleFunc("DELETE {{.Delete.Path}}", {{if .Delete.Current}}handler.RequireSignIn(signIn, {{end}}handler.{{.Delete.Method}}(
+		service.New{{.Name}}Service({{.Var}}{{range .Deps}}, {{.Var}}{{end}}{{if .Tx}}, transactor{{end}}))){{if .Delete.Current}}){{end}}
 {{- end}}
 {{- end}}
 

@@ -184,3 +184,24 @@ func TestScenarioErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestDelete(t *testing.T) {
+	const check = "check entity.task belongs to current entity.user via entity.task.reporter\n"
+	m, err := scenarios(t, "has", check+"delete entity.task\notherwise fail with \"no\"")
+	if err != nil || len(m.Warnings) != 0 || !m.Deletes[0].Checks[0].Self {
+		t.Fatal(m, err)
+	}
+	m, err = scenarios(t, "may have", "delete one entity.task")
+	if err != nil || len(m.Warnings) != 1 {
+		t.Fatal(m, err)
+	}
+	for src, want := range map[string]string{
+		"delete entity.user": "with none",
+		"check entity.task belongs to current entity.user\ndelete entity.task\notherwise fail with \"no\"": "pick one",
+		check + "create one entity.team\notherwise fail with \"no\"":                                       "only works when deleting",
+	} {
+		if _, err := scenarios(t, "has", src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", src, err, want)
+		}
+	}
+}

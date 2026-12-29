@@ -30,7 +30,7 @@ func TestKanban(t *testing.T) {
 		parsed = append(parsed, f)
 	}
 	var scenarios []*parser.Scenario
-	for _, name := range []string{"create-user.scenario.kh", "create-team.scenario.kh", "create-task.scenario.kh"} {
+	for _, name := range []string{"create-user.scenario.kh", "create-team.scenario.kh", "create-task.scenario.kh", "delete-task.scenario.kh"} {
 		s, err := parser.ParseScenario(name, read(name))
 		if err != nil {
 			t.Fatal(err)

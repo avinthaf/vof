@@ -1,0 +1,6 @@
+check entity.task belongs to current entity.user via entity.task.reporter
+delete entity.task
+otherwise fail with "You do not have permission to delete this task."
+
+# belongs should have syntax highlighting and so should delete
+# the task holds references to user and team so deleting should have no cascading effect

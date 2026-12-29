@@ -103,7 +103,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := m.AddScenarios(scenarios); err != nil {
+	err = m.AddScenarios(scenarios)
+	for _, w := range m.Warnings {
+		fmt.Fprintln(os.Stderr, "warning:", w)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

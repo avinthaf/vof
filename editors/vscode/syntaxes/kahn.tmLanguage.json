@@ -2,13 +2,60 @@
   "name": "Kahn",
   "scopeName": "source.kahn",
   "patterns": [
-    { "name": "comment.line.number-sign.kahn", "match": "^\\s*#.*$" },
-    { "name": "string.quoted.double.kahn", "match": "\"[^\"]*\"" },
-    { "name": "entity.name.type.kahn", "match": "\\bentity\\.[a-z]+(-[a-z]+)*" },
-    { "name": "keyword.control.kahn", "match": "^\\s*(when|check|then|otherwise|deleting)\\b" },
-    { "name": "storage.type.kahn", "match": "(?<=\\bas )(text|number|decimal|date|yes-no|email)(?![\\w-])" },
-    { "name": "storage.modifier.kahn", "match": "\\b(unique|with|at most|at least|may)\\b" },
-    { "name": "keyword.other.kahn", "match": "\\b(one|the|has|have|many|no|as|and|is|its|blocked by|unlinks|deletes|created|updated|deleted|add|remove|to|from|fail)\\b" },
-    { "name": "constant.numeric.kahn", "match": "\\b\\d+\\b" }
+    {
+      "name": "comment.line.number-sign.kahn",
+      "match": "^\\s*#.*$"
+    },
+    {
+      "name": "string.quoted.double.kahn",
+      "match": "\"[^\"]*\""
+    },
+    {
+      "match": "\\b(entity\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?:\\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*))?",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.kahn"
+        },
+        "2": {
+          "name": "variable.other.property.kahn"
+        }
+      }
+    },
+    {
+      "name": "storage.type.kahn",
+      "match": "(?<=\\bas )(text|number|decimal|date|yes-no|email|enums|time-dd:hh:mm)(?![\\w-])"
+    },
+    {
+      "name": "keyword.control.kahn",
+      "match": "(?<![\\w.-])(when|check|then|otherwise)(\\([^)]*\\))?(?![\\w-])"
+    },
+    {
+      "name": "keyword.control.kahn",
+      "match": "(?<![\\w.-])(fail)(?![\\w-])"
+    },
+    {
+      "name": "entity.name.function.kahn",
+      "match": "(?<![\\w.-])(create|delete|deleting|deletes|link|unlink|unlinks|update|authenticates)(?![\\w-])"
+    },
+    {
+      "name": "storage.modifier.kahn",
+      "match": "(?<![\\w.-])(has|have|may|unique|many|no|with default|with fieldname|with|at most|at least|default|belongs to)(?![\\w-])"
+    },
+    {
+      "name": "variable.language.kahn",
+      "match": "(?<![\\w.-])(current)(?![\\w-])"
+    },
+    {
+      "name": "meta.glue.kahn",
+      "match": "(?<![\\w.-])(one|the|to|via|and|as|is|its|blocked|by|from|characters)(?![\\w-])"
+    },
+    {
+      "name": "constant.numeric.kahn",
+      "match": "\\b\\d+\\b"
+    },
+    {
+      "name": "variable.other.property.kahn",
+      "match": "(?<![\\w.-])[a-zA-Z][a-zA-Z0-9_-]*"
+    }
   ]
 }

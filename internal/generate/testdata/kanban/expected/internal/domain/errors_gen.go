@@ -11,3 +11,13 @@ func (c Conflict) Error() string { return string(c) }
 type Missing string
 
 func (m Missing) Error() string { return string(m) }
+
+// Forbidden means this caller is not allowed to do that.
+type Forbidden string
+
+func (f Forbidden) Error() string { return string(f) }
+
+// NotFound means there is no record with that ID.
+type NotFound string
+
+func (n NotFound) Error() string { return string(n) }

@@ -51,8 +51,22 @@ type Own struct {
 // Back points a link of the signed-in record at the new record.
 type Back struct{ Reference Reference }
 
+// Delete is a scenario that removes a record.
+type Delete struct {
+	Name   string
+	Entity *Entity
+	Checks []*Check
+}
+
+// NeedsSignIn reports whether the request uses "current".
+func (d *Delete) NeedsSignIn() bool { return len(d.Checks) > 0 }
+
 // Check is one condition that must hold.
 type Check struct {
+	// The record form compares this link of the existing record with Mine.
+	Record *Reference
+	// Self means Record must point at the signed-in record itself.
+	Self bool
 	// The "has" form reads this link of the signed-in record.
 	Mine   Reference
 	Absent bool // fail when the link is already set
@@ -79,14 +93,24 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 
 	var errs []error
 	seen := map[string]string{} // entity to scenario path
+	deleted := map[string]string{}
 	names := map[string]string{}
 	for _, s := range scenarios {
 		fail := func(line int, format string, args ...any) {
 			errs = append(errs, fmt.Errorf("%s:%d: %s", s.Path, line, fmt.Sprintf(format, args...)))
 		}
 
-		if len(s.Creates) != 1 {
-			fail(s.Line, "a scenario needs exactly one \"create\" line for now")
+		if len(s.Creates)+len(s.Deletes) != 1 {
+			fail(s.Line, "a scenario needs exactly one \"create\" or \"delete\" line for now")
+			continue
+		}
+		if first, ok := names[s.Name]; ok {
+			fail(s.Line, "the scenario name is already used by %s", first)
+			continue
+		}
+		names[s.Name] = s.Path
+		if len(s.Deletes) == 1 {
+			m.addDelete(s, deleted, fail)
 			continue
 		}
 		line := s.Creates[0]
@@ -95,11 +119,6 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 			fail(line.Line, "unknown entity.%s: add %s.entity.kh", line.Entity, line.Entity)
 			continue
 		}
-		if first, ok := names[s.Name]; ok {
-			fail(s.Line, "the scenario name is already used by %s", first)
-			continue
-		}
-		names[s.Name] = s.Path
 		if first, ok := seen[e.Name]; ok {
 			fail(line.Line, "only one create scenario per entity yet, see %s", first)
 			continue
@@ -113,13 +132,68 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		c.inputs(line, createFail)
 		// Checks read the inputs, so those must be right first.
 		if len(errs) == before {
-			m.checks(s, c, fail)
+			m.checks(s, c, nil, fail)
 			m.guarded(s, c, fail)
 			m.requiredLinks(c, createFail)
 		}
 		m.Creates = append(m.Creates, c)
 	}
 	return errors.Join(errs...)
+}
+
+func (m *Model) addDelete(s *parser.Scenario, deleted map[string]string, fail func(int, string, ...any)) {
+	line := s.Deletes[0]
+	e := m.entity(line.Entity)
+	if e == nil {
+		fail(line.Line, "unknown entity.%s: add %s.entity.kh", line.Entity, line.Entity)
+		return
+	}
+	if first, ok := deleted[e.Name]; ok {
+		fail(line.Line, "only one delete scenario per entity yet, see %s", first)
+		return
+	}
+	deleted[e.Name] = s.Path
+	if len(s.Links) > 0 {
+		fail(s.Links[0].Line, "\"link\" cannot be used when deleting")
+		return
+	}
+	for _, r := range m.emptied(e, map[string]bool{}) {
+		fail(line.Line, "this could leave a %s with none, which is not checked yet", r)
+	}
+
+	d := &Delete{Name: s.Name, Entity: e}
+	c := &Create{Entity: e}
+	m.checks(s, c, e, fail)
+	d.Checks = c.Checks
+	if len(s.Checks) == 0 {
+		m.Warnings = append(m.Warnings, fmt.Sprintf(
+			"%s:%d: nothing is checked, so anyone can delete any %s", s.Path, line.Line, e.Name))
+	}
+	m.Deletes = append(m.Deletes, d)
+}
+
+// emptied lists the "has many" sides that deleting e could leave empty.
+func (m *Model) emptied(e *Entity, seen map[string]bool) []string {
+	seen[e.Name] = true
+	var out []string
+	for _, r := range e.References {
+		if r.AtLeastOne {
+			out = append(out, r.Target)
+		}
+	}
+	// Records removed along with this one can empty others too.
+	for _, child := range m.Entities {
+		for _, r := range child.References {
+			if r.Target == e.Name && r.OnDelete == "delete" && !seen[child.Name] {
+				for _, name := range m.emptied(child, seen) {
+					if name != e.Name {
+						out = append(out, name)
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 func (m *Model) entity(name string) *Entity {
@@ -307,10 +381,22 @@ func camel(name string) string {
 	return strings.Join(words, "")
 }
 
-func (m *Model) checks(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
+// checks reads the "check" lines. "gone" is the deleted entity, or nil.
+func (m *Model) checks(s *parser.Scenario, c *Create, gone *Entity, fail func(int, string, ...any)) {
 	for _, check := range s.Checks {
 		out := &Check{Absent: check.Absent}
 		path, err := m.through(check.Target)
+		if check.Record != "" && err == nil {
+			if err = m.record(out, check, gone, path); err == nil {
+				out.Message, err = m.message(check.Message)
+			}
+			if err != nil {
+				fail(check.Line, "%v", err)
+				continue
+			}
+			c.Checks = append(c.Checks, out)
+			continue
+		}
 		switch {
 		case err != nil:
 			fail(check.Line, "%v", err)
@@ -345,6 +431,30 @@ func (m *Model) checks(s *parser.Scenario, c *Create, fail func(int, string, ...
 		}
 		c.Checks = append(c.Checks, out)
 	}
+}
+
+// record fills a check of the form "entity.task belongs to current entity.user".
+func (m *Model) record(out *Check, check parser.Check, gone *Entity, path *Reference) error {
+	if gone == nil || gone.Name != check.Record {
+		return fmt.Errorf("\"entity.%s belongs to\" only works when deleting that entity", check.Record)
+	}
+	found := linksTo(gone, check.Target)
+	if check.Via != "" {
+		found = slices.DeleteFunc(found, func(r Reference) bool { return r.Name != check.Via })
+	}
+	switch {
+	case len(found) == 0:
+		return fmt.Errorf("entity.%s has no such link to entity.%s", gone.Name, check.Target)
+	case len(found) > 1:
+		return fmt.Errorf("several links fit, so pick one with \"via entity.%s.<link>\"", gone.Name)
+	}
+	out.Record = &found[0]
+	if path == nil {
+		out.Self = true
+	} else {
+		out.Mine = *path
+	}
+	return nil
 }
 
 // message splits text around its {current entity.x.field} parts.

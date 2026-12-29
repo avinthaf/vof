@@ -24,17 +24,27 @@ type Scenario struct {
 	Checks  []Check
 	Creates []CreateLine
 	Links   []LinkLine
+	Deletes []DeleteLine
 	Line    int
 }
 
-// Check is one of two forms:
+// DeleteLine reads: delete entity.a
+type DeleteLine struct {
+	Entity string
+	Line   int
+}
+
+// Check is one of three forms:
 //
 //	check current entity.a has no|one entity.b
 //	check <link> belongs to current entity.b
+//	check entity.a belongs to current entity.b [via entity.a.<link>]
 type Check struct {
 	Name    string // from check(NAME), or empty
 	Current string // the "has" form only
-	Link    string // the "belongs to" form only
+	Link    string // a sent link that "belongs to" someone
+	Record  string // an existing record that "belongs to" someone
+	Via     string // which of the record's links to read
 	Target  string
 	Absent  bool   // true for "no"
 	Message string // from the matching "otherwise"
@@ -169,7 +179,7 @@ func pair(path string, checks []Check, fails []failLine) error {
 // step reads one statement of a scenario.
 func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 	line := p.tokens[0].line
-	actions := len(s.Creates) + len(s.Links)
+	actions := len(s.Creates) + len(s.Links) + len(s.Deletes)
 
 	if m := namedPattern.FindStringSubmatch(p.peek()); m != nil {
 		p.pos++
@@ -208,27 +218,19 @@ func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 		return p.linkLine(s, line)
 	case p.peek() == "add":
 		return p.fail(`write "link" instead of "add"`)
-	case p.peek() == "update" || p.peek() == "delete" || p.peek() == "unlink":
+	case p.accept("delete"):
+		return p.remove(s, line)
+	case p.peek() == "update" || p.peek() == "unlink":
 		return p.fail("this action is not supported yet")
 	}
-	return p.fail(`expected "check", "create" or "link"`)
+	return p.fail(`expected "check", "create", "delete" or "link"`)
 }
 
 func (p *sentence) check(s *Scenario, name string, line int) error {
 	c := Check{Name: name, Line: line}
 	var err error
-	if !p.accept("current") {
-		c.Link = p.peek()
-		if !namePattern.MatchString(c.Link) {
-			return p.fail(`expected "current" or a link name`)
-		}
-		p.pos++
-		for _, word := range []string{"belongs", "to", "current"} {
-			if err := p.expect(word); err != nil {
-				return err
-			}
-		}
-	} else {
+	switch {
+	case p.accept("current"):
 		if c.Current, err = p.entity(); err != nil {
 			return err
 		}
@@ -239,11 +241,49 @@ func (p *sentence) check(s *Scenario, name string, line int) error {
 		if !c.Absent && !p.accept("one") {
 			return p.fail(`expected "no" or "one"`)
 		}
+	default:
+		if strings.HasPrefix(p.peek(), "entity.") {
+			if c.Record, err = p.entity(); err != nil {
+				return err
+			}
+		} else {
+			c.Link = p.peek()
+			if !namePattern.MatchString(c.Link) {
+				return p.fail(`expected "current", a link name or entity.<name>`)
+			}
+			p.pos++
+		}
+		for _, word := range []string{"belongs", "to", "current"} {
+			if err := p.expect(word); err != nil {
+				return err
+			}
+		}
 	}
 	if c.Target, err = p.entity(); err != nil {
 		return err
 	}
+	if c.Record != "" && p.accept("via") {
+		rest, ok := strings.CutPrefix(p.peek(), "entity."+c.Record+".")
+		if !ok || !namePattern.MatchString(rest) {
+			return p.fail("expected entity." + c.Record + ".<link>")
+		}
+		c.Via = rest
+		p.pos++
+	}
 	s.Checks = append(s.Checks, c)
+	return p.end()
+}
+
+func (p *sentence) remove(s *Scenario, line int) error {
+	if !p.accept("one") {
+		p.accept("the")
+	}
+	d := DeleteLine{Line: line}
+	var err error
+	if d.Entity, err = p.entity(); err != nil {
+		return err
+	}
+	s.Deletes = append(s.Deletes, d)
 	return p.end()
 }
 

@@ -24,6 +24,9 @@ type appData struct {
 type store struct {
 	Name, File, Var string // User, user, users
 	Create          *create
+	Delete          *remove
+	Deps            []dep // other stores the service uses
+	Tx              bool
 	Exists          bool // another entity checks that this one exists
 	Table           string
 	Getters         []getter     // read this table's links
@@ -59,13 +62,24 @@ type create struct {
 	Own                   []own // links of the new record, from the session
 	Adds                  []add // links set after saving
 	Tx                    bool
-	Deps                  []dep // other stores the service uses
 }
+
+type remove struct {
+	Method, Inner, Path string // DeleteTask, deleteTask, /tasks/{id}
+	Table               string
+	Current             string
+	Checks              []check
+	Blockers            []blocker // links that stop the delete
+}
+
+type blocker struct{ Constraint, Message string }
 
 type assign struct{ Name, Value, Kind string }
 
 // check is one "if" in the service.
 type check struct {
+	Record             string // the deleted record's getter
+	Self               bool   // the record must point at the signed-in one
 	Method, Dep, Fails string // the "has" form
 	Sent               string // the input compared by "belongs to"
 	SentDep, SentOf    string
@@ -182,33 +196,84 @@ func collect(m *model.Model) []*store {
 			Query: fmt.Sprintf("SELECT id, password_hash FROM %s WHERE %s", s.Table, match)}
 	}
 
+	// use returns the service's name for another entity's store.
+	use := func(e, other *model.Entity) string {
+		owner, target := get(e), get(other)
+		if other.Name == e.Name {
+			return "store"
+		}
+		if !slices.ContainsFunc(owner.Deps, func(d dep) bool { return d.Var == target.Var }) {
+			owner.Deps = append(owner.Deps, dep{target.Var, target.Name})
+		}
+		return target.Var
+	}
+	// read adds a method that reads one link of an entity's table.
+	read := func(holder *model.Entity, r model.Reference, lock bool) string {
+		s := get(holder)
+		method, tail := exported(r.Name)+"Of", " FOR SHARE"
+		if lock {
+			method, tail = "Lock"+method, " FOR UPDATE"
+		}
+		s.Getters = append(s.Getters, getter{method, fmt.Sprintf("SELECT %s_id FROM %s WHERE id = $1%s",
+			snake(r.Name), s.Table, tail), lock})
+		return method
+	}
+	// build turns one check into what the service template needs.
+	build := func(e *model.Entity, ch *model.Check, changes bool) check {
+		var one check
+		if ch.Record != nil {
+			one.Record = read(e, *ch.Record, false)
+			one.Self = ch.Self
+			if !ch.Self {
+				one.Method = read(m.SignIn, ch.Mine, false)
+				one.Dep = use(e, m.SignIn)
+			}
+		} else {
+			one.Method = read(m.SignIn, ch.Mine, changes)
+			one.Dep = use(e, m.SignIn)
+			one.Fails = "== nil"
+			if ch.Absent {
+				one.Fails = "!= nil"
+			}
+		}
+		if ch.Sent != nil {
+			other := byName[ch.Sent.Target]
+			one.Sent = exported(ch.Sent.Name + "-id")
+			one.SentOf = read(other, ch.Theirs, false)
+			one.SentDep = use(e, other)
+			one.SentOptional = ch.Sent.Optional
+		}
+		var pieces []string
+		for _, part := range ch.Message {
+			if part.Field == "" {
+				pieces = append(pieces, fmt.Sprintf("%q", part.Text))
+				continue
+			}
+			holder := get(m.SignIn)
+			method, query := "Current", ""
+			if r := part.Through; r == nil {
+				method += holder.Name
+				query = fmt.Sprintf("SELECT COALESCE(%s::text, '') FROM %s WHERE id = $1",
+					ident(part.Field), holder.Table)
+			} else {
+				method += exported(r.Name)
+				query = fmt.Sprintf("SELECT COALESCE(t.%s::text, '') FROM %s m JOIN %s t ON t.id = m.%s_id WHERE m.id = $1",
+					ident(part.Field), holder.Table, ident(byName[r.Target].Plural), snake(r.Name))
+			}
+			method += exported(part.Field)
+			holder.Texts = append(holder.Texts, linkMethod{method, query})
+			name := fmt.Sprintf("text%d", len(one.Lookups))
+			one.Lookups = append(one.Lookups, lookup{name, use(e, m.SignIn), method})
+			pieces = append(pieces, name)
+		}
+		one.Message = strings.Join(pieces, " + ")
+		return one
+	}
+
 	for _, c := range m.Creates {
 		e := c.Entity
 		out := &create{Method: exported(c.Name), Path: "/" + e.Plural, Password: c.Password}
 		out.Inner = strings.ToLower(out.Method[:1]) + out.Method[1:]
-		// use returns the service's name for another entity's store.
-		use := func(other *model.Entity) string {
-			target := get(other)
-			if other.Name == e.Name {
-				return "store"
-			}
-			if !slices.ContainsFunc(out.Deps, func(d dep) bool { return d.Var == target.Var }) {
-				out.Deps = append(out.Deps, dep{target.Var, target.Name})
-			}
-			return target.Var
-		}
-		// read adds a method that reads one link of an entity's table.
-		read := func(holder *model.Entity, r model.Reference, lock bool) string {
-			s := get(holder)
-			method, tail := exported(r.Name)+"Of", " FOR SHARE"
-			if lock {
-				method, tail = "Lock"+method, " FOR UPDATE"
-			}
-			s.Getters = append(s.Getters, getter{method, fmt.Sprintf("SELECT %s_id FROM %s WHERE id = $1%s",
-				snake(r.Name), s.Table, tail), lock})
-			return method
-		}
-
 		column := func(name, field string) {
 			if out.Columns != "" {
 				out.Columns += ", "
@@ -271,7 +336,7 @@ func collect(m *model.Model) []*store {
 			target := get(byName[r.Target])
 			target.Exists = true
 			out.Links = append(out.Links, link{
-				Name: name, Target: target.Name, Dep: use(byName[r.Target]),
+				Name: name, Target: target.Name, Dep: use(e, byName[r.Target]),
 				Message:    "the " + words(r.Name) + " does not exist",
 				Constraint: snake(e.Plural) + "_" + col + "_fkey",
 				Optional:   r.Optional,
@@ -288,63 +353,50 @@ func collect(m *model.Model) []*store {
 			set := own{Name: exported(o.Name + "-id"), Optional: o.Optional}
 			if o.Through != nil {
 				set.Method = read(m.SignIn, *o.Through, false)
-				set.Dep = use(m.SignIn)
+				set.Dep = use(e, m.SignIn)
 			}
 			out.Own = append(out.Own, set)
 		}
 		for _, ch := range c.Checks {
-			var one check
 			// Lock the row only when this request goes on to change it.
 			changes := slices.ContainsFunc(c.Back, func(b model.Back) bool { return b.Reference.Name == ch.Mine.Name })
-			one.Method = read(m.SignIn, ch.Mine, changes)
-			one.Dep = use(m.SignIn)
-			one.Fails = "== nil"
-			if ch.Absent {
-				one.Fails = "!= nil"
-			}
-			if ch.Sent != nil {
-				other := byName[ch.Sent.Target]
-				one.Sent = exported(ch.Sent.Name + "-id")
-				one.SentOf = read(other, ch.Theirs, false)
-				one.SentDep = use(other)
-				one.SentOptional = ch.Sent.Optional
-			}
-			var pieces []string
-			for _, part := range ch.Message {
-				if part.Field == "" {
-					pieces = append(pieces, fmt.Sprintf("%q", part.Text))
-					continue
-				}
-				holder := get(m.SignIn)
-				method, query := "Current", ""
-				if r := part.Through; r == nil {
-					method += holder.Name
-					query = fmt.Sprintf("SELECT COALESCE(%s::text, '') FROM %s WHERE id = $1",
-						ident(part.Field), holder.Table)
-				} else {
-					method += exported(r.Name)
-					query = fmt.Sprintf("SELECT COALESCE(t.%s::text, '') FROM %s m JOIN %s t ON t.id = m.%s_id WHERE m.id = $1",
-						ident(part.Field), holder.Table, ident(byName[r.Target].Plural), snake(r.Name))
-				}
-				method += exported(part.Field)
-				holder.Texts = append(holder.Texts, linkMethod{method, query})
-				name := fmt.Sprintf("text%d", len(one.Lookups))
-				one.Lookups = append(one.Lookups, lookup{name, use(m.SignIn), method})
-				pieces = append(pieces, name)
-			}
-			one.Message = strings.Join(pieces, " + ")
-			out.Checks = append(out.Checks, one)
+			out.Checks = append(out.Checks, build(e, ch, changes))
 		}
 		for _, b := range c.Back {
 			holder := get(m.SignIn)
 			method := "Set" + exported(b.Reference.Name)
 			holder.Setters = append(holder.Setters, linkMethod{method,
 				fmt.Sprintf("UPDATE %s SET %s_id = $2 WHERE id = $1", holder.Table, snake(b.Reference.Name))})
-			out.Adds = append(out.Adds, add{method, use(m.SignIn)})
+			out.Adds = append(out.Adds, add{method, use(e, m.SignIn)})
 		}
 
 		out.Tx = c.NeedsSignIn()
-		get(e).Create = out
+		owner := get(e)
+		owner.Create, owner.Tx = out, owner.Tx || out.Tx
+	}
+
+	for _, d := range m.Deletes {
+		e := d.Entity
+		out := &remove{Method: exported(d.Name), Path: "/" + e.Plural + "/{id}", Table: ident(e.Plural)}
+		out.Inner = strings.ToLower(out.Method[:1]) + out.Method[1:]
+		if d.NeedsSignIn() {
+			out.Current = "current" + exported(m.SignIn.Name+"-id")
+		}
+		for _, ch := range d.Checks {
+			out.Checks = append(out.Checks, build(e, ch, false))
+		}
+		for _, child := range m.Entities {
+			for _, r := range child.References {
+				if r.Target == e.Name && r.OnDelete == "block" {
+					out.Blockers = append(out.Blockers, blocker{
+						Constraint: snake(child.Plural) + "_" + snake(r.Name) + "_id_fkey",
+						Message:    fmt.Sprintf("this %s still has %s", words(e.Name), words(child.Plural)),
+					})
+				}
+			}
+		}
+		owner := get(e)
+		owner.Delete, owner.Tx = out, true
 	}
 
 	var list []*store
@@ -386,7 +438,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		if s.SignIn != nil {
 			data.SignIn = s.SignIn
 		}
-		if s.Create != nil && s.Create.Tx {
+		if s.Tx {
 			data.Tx = true
 		}
 	}
@@ -435,8 +487,17 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			s.Create != nil && has(s.Create.Inputs, "date", "time"),
 			s.Create != nil && (has(s.Create.Inputs, "date") || has(s.Create.Outputs, "date"))}
 
+		if s.Delete != nil {
+			for _, layer := range []string{"service", "handler"} {
+				// The dot keeps this apart from any entity's file.
+				path := "internal/" + layer + "/" + s.File + ".delete_gen.go"
+				if err := render(path, layer+"-delete", value); err != nil {
+					return err
+				}
+			}
+		}
 		for _, layer := range []string{"dac", "dal", "service", "handler"} {
-			if s.Create == nil && (layer == "service" || layer == "handler") {
+			if s.Create == nil && (layer == "handler" || layer == "service" && s.Delete == nil) {
 				continue
 			}
 			if err := render("internal/"+layer+"/"+s.File+"_gen.go", layer, value); err != nil {
