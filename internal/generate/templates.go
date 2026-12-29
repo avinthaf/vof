@@ -38,6 +38,9 @@ type {{.Name}}Store interface {
 {{- range .Getters}}
 	{{.Method}}(ctx context.Context, id int64) (*int64, error)
 {{- end}}
+{{- range .Texts}}
+	{{.Method}}(ctx context.Context, id int64) (string, error)
+{{- end}}
 {{- range .Setters}}
 	{{.Method}}(ctx context.Context, id, linked int64) error
 {{- end}}
@@ -52,11 +55,11 @@ package dal
 
 import (
 	"context"
-{{- if or .Create .SignIn}}
+{{- if or .Create .SignIn .Getters .Texts}}
 	"errors"
 {{- end}}
 
-{{if .SignIn}}	"github.com/jackc/pgx/v5"
+{{if or .SignIn .Getters .Texts}}	"github.com/jackc/pgx/v5"
 {{end}}	"github.com/jackc/pgx/v5/pgxpool"
 {{- if .Create}}
 	"github.com/jackc/pgx/v5/pgconn"
@@ -79,11 +82,8 @@ func New{{.Name}}Store(db *pgxpool.Pool) *{{.Name}}Store {
 func (s *{{$.Name}}Store) Create(ctx context.Context, record *domain.{{$.Name}}{{if .Password}}, passwordHash string{{end}}) error {
 	err := conn(ctx, s.db).QueryRow(ctx,
 		~{{if .Columns}}INSERT INTO {{$.Table}} ({{.Columns}}) VALUES ({{.Placeholders}}) RETURNING id{{else}}INSERT INTO {{$.Table}} DEFAULT VALUES RETURNING id{{end}}~,
-{{- range .Inputs}}
-		record.{{.Name}},
-{{- end}}
-{{- if .Password}}
-		passwordHash,
+{{- range .Args}}
+		{{.}},
 {{- end}}
 	).Scan(&record.ID)
 
@@ -132,11 +132,26 @@ func (s *{{.Name}}Store) Credentials(ctx context.Context, value string) (int64, 
 }
 {{end}}
 {{- range .Getters}}
-// {{.Method}} reads a link and locks the row until the request ends.
+// {{.Method}} reads a link{{if .Lock}} and locks the row until the request ends{{end}}.
+// A missing record has no link.
 func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id int64) (*int64, error) {
 	var linked *int64
 	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, id).Scan(&linked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	return linked, err
+}
+{{end}}
+{{- range .Texts}}
+// {{.Method}} reads a value to show in a message.
+func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id int64) (string, error) {
+	var value string
+	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, id).Scan(&value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
 }
 {{end}}
 {{- range .Setters}}
@@ -205,7 +220,7 @@ package service
 
 import (
 	"context"
-{{- if .DomainDates}}
+{{- if .InputTimes}}
 	"time"
 {{- end}}
 {{if .Create.Password}}
@@ -262,12 +277,54 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 		{{.Name}}: in.{{.Name}},
 {{- end}}
 	}
-{{- with .Create.Check}}
+{{- range .Create.Defaults}}
+	record.{{.Name}} = {{.Value}}
+{{- end}}
+{{- range .Create.Checks}}
+{{- if .Sent}}
+	{{if .SentOptional}}if in.{{.Sent}} != nil {{end}}{
+		theirs, err := s.{{.SentDep}}.{{.SentOf}}(ctx, {{if .SentOptional}}*{{end}}in.{{.Sent}})
+		if err != nil {
+			return record, err
+		}
+		mine, err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}})
+		if err != nil {
+			return record, err
+		}
+		if mine == nil || theirs == nil || *mine != *theirs {
+{{- range .Lookups}}
+			{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}})
+			if err != nil {
+				return record, err
+			}
+{{- end}}
+			return record, domain.Conflict({{.Message}})
+		}
+	}
+{{- else}}
 	if linked, err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}}); err != nil {
 		return record, err
 	} else if linked {{.Fails}} {
-		return record, domain.Conflict({{printf "%q" .Message}})
+{{- range .Lookups}}
+		{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}})
+		if err != nil {
+			return record, err
+		}
+{{- end}}
+		return record, domain.Conflict({{.Message}})
 	}
+{{- end}}
+{{- end}}
+{{- range .Create.Own}}
+{{- if .Method}}
+	if linked, err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}}); err != nil {
+		return record, err
+	} else if linked != nil {
+		record.{{.Name}} = {{if not .Optional}}*{{end}}linked
+	}
+{{- else}}
+	record.{{.Name}} = {{if .Optional}}&{{end}}in.{{$.Create.Current}}
+{{- end}}
 {{- end}}
 {{range .Create.Uniques}}
 {{- if .Optional}}
@@ -308,12 +365,12 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 {{- end}}
 {{end}}
 {{- if .Create.Password}}
-	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return record, err
 	}
 {{- end}}
-	if err := s.store.Create(ctx, &record{{if .Create.Password}}, string(hash){{end}}); err != nil {
+	if err := s.store.Create(ctx, &record{{if .Create.Password}}, string(passwordHash){{end}}); err != nil {
 		return record, err
 	}
 {{- range .Create.Adds}}
@@ -330,7 +387,7 @@ package handler
 
 import (
 	"net/http"
-{{- if .DomainDates}}
+{{- if .OutDates}}
 	"time"
 {{- end}}
 
@@ -350,47 +407,35 @@ type {{.Create.Method}}Request struct {
 // input checks the request and converts it for the service.
 func (r {{.Create.Method}}Request) input() (in service.{{.Create.Method}}Input, problems []string) {
 {{- range .Create.Inputs}}
+	if r.{{.Name}} == nil{{if .NotEmpty}} || *r.{{.Name}} == ""{{end}} {
+{{- if not .Skippable}}
+		problems = append(problems, "{{.JSON}} is required")
+{{- else if .Default}}
+		{{if .Optional}}value := {{.Default}}
+		in.{{.Name}} = &value{{else}}in.{{.Name}} = {{.Default}}{{end}}
+{{- end}}
+	} else {
 {{- if .IsText}}
-{{- if .Optional}}
-	if r.{{.Name}} != nil {
-		problems = append(problems, checkText("{{.JSON}}", *r.{{.Name}}, {{.AtLeast}}, {{.AtMost}}, {{eq .Kind "email"}})...)
-		in.{{.Name}} = r.{{.Name}}
-	}
-{{- else}}
-	if r.{{.Name}} == "" {
-		problems = append(problems, "{{.JSON}} is required")
-	} else {
-		problems = append(problems, checkText("{{.JSON}}", r.{{.Name}}, {{.AtLeast}}, {{.AtMost}}, {{eq .Kind "email"}})...)
-	}
-	in.{{.Name}} = r.{{.Name}}
-{{- end}}
+		value := *r.{{.Name}}
+		problems = append(problems, checkText("{{.JSON}}", value, {{.AtLeast}}, {{.AtMost}}, {{eq .Kind "email"}})...)
+{{- else if eq .Kind "enums"}}
+		value := *r.{{.Name}}
+		problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
 {{- else if eq .Kind "date"}}
-{{- if .Optional}}
-	if r.{{.Name}} != nil {
-		if value, err := time.Parse(time.DateOnly, *r.{{.Name}}); err != nil {
+		value, err := time.Parse(time.DateOnly, *r.{{.Name}})
+		if err != nil {
 			problems = append(problems, "{{.JSON}} must be a date like 2026-01-31")
-		} else {
-			in.{{.Name}} = &value
 		}
-	}
+{{- else if eq .Kind "time"}}
+		value, ok := parseSpan(*r.{{.Name}})
+		if !ok {
+			problems = append(problems, "{{.JSON}} must be days:hours:minutes, like 02:04:30")
+		}
 {{- else}}
-	if value, err := time.Parse(time.DateOnly, r.{{.Name}}); err != nil {
-		problems = append(problems, "{{.JSON}} must be a date like 2026-01-31")
-	} else {
-		in.{{.Name}} = value
+		value := *r.{{.Name}}
+{{- end}}
+		in.{{.Name}} = {{if .Optional}}&{{end}}value
 	}
-{{- end}}
-{{- else}}
-{{- if .Optional}}
-	in.{{.Name}} = r.{{.Name}}
-{{- else}}
-	if r.{{.Name}} == nil {
-		problems = append(problems, "{{.JSON}} is required")
-	} else {
-		in.{{.Name}} = *r.{{.Name}}
-	}
-{{- end}}
-{{- end}}
 {{- end}}
 {{- with .Create.Password}}
 	problems = append(problems, checkPassword("{{.}}", r.Password)...)
@@ -402,8 +447,8 @@ func (r {{.Create.Method}}Request) input() (in service.{{.Create.Method}}Input, 
 // {{.Create.Method}}Response is the JSON sent back.
 type {{.Create.Method}}Response struct {
 	ID int64 ~json:"id"~
-{{- range .Create.Inputs}}
-	{{.Name}} {{if eq .Kind "date"}}{{if .Optional}}*{{end}}string{{else}}{{.Type}}{{end}} ~json:"{{.JSON}}"~
+{{- range .Create.Outputs}}
+	{{.Name}} {{.Sent}} ~json:"{{.JSON}}"~
 {{- end}}
 }
 
@@ -429,18 +474,18 @@ func {{.Create.Method}}(s *service.{{.Name}}Service) http.HandlerFunc {
 		}
 		response := {{.Create.Method}}Response{
 			ID: record.ID,
-{{- range .Create.Inputs}}
-{{- if ne .Kind "date"}}
+{{- range .Create.Outputs}}
+{{- if and (ne .Kind "date") (ne .Kind "time")}}
 			{{.Name}}: record.{{.Name}},
 {{- else if not .Optional}}
-			{{.Name}}: record.{{.Name}}.Format(time.DateOnly),
+			{{.Name}}: {{if eq .Kind "date"}}record.{{.Name}}.Format(time.DateOnly){{else}}formatSpan(record.{{.Name}}){{end}},
 {{- end}}
 {{- end}}
 		}
-{{- range .Create.Inputs}}
-{{- if and (eq .Kind "date") .Optional}}
+{{- range .Create.Outputs}}
+{{- if and .Optional (or (eq .Kind "date") (eq .Kind "time"))}}
 		if record.{{.Name}} != nil {
-			value := record.{{.Name}}.Format(time.DateOnly)
+			value := {{if eq .Kind "date"}}record.{{.Name}}.Format(time.DateOnly){{else}}formatSpan(*record.{{.Name}}){{end}}
 			response.{{.Name}} = &value
 		}
 {{- end}}
@@ -459,6 +504,11 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"{{.Module}}/internal/domain"
@@ -497,6 +547,33 @@ func fail(w http.ResponseWriter, err error) {
 		log.Print(err)
 	}
 	reply(w, status, map[string][]string{"errors": {message}})
+}
+
+// checkOneOf allows only the listed values.
+func checkOneOf(name, value string, allowed ...string) []string {
+	if slices.Contains(allowed, value) {
+		return nil
+	}
+	return []string{name + " must be one of: " + strings.Join(allowed, ", ")}
+}
+
+var spanPattern = regexp.MustCompile(~^(\d{1,4}):([01]\d|2[0-3]):([0-5]\d)$~)
+
+// parseSpan reads an amount of time written as days:hours:minutes.
+func parseSpan(value string) (time.Duration, bool) {
+	parts := spanPattern.FindStringSubmatch(value)
+	if parts == nil {
+		return 0, false
+	}
+	days, _ := strconv.Atoi(parts[1])
+	hours, _ := strconv.Atoi(parts[2])
+	minutes, _ := strconv.Atoi(parts[3])
+	return time.Duration((days*24+hours)*60+minutes) * time.Minute, true
+}
+
+func formatSpan(span time.Duration) string {
+	minutes := int(span / time.Minute)
+	return fmt.Sprintf("%02d:%02d:%02d", minutes/(24*60), minutes/60%24, minutes%60)
 }
 
 // checkPassword keeps passwords long enough and within what bcrypt reads.

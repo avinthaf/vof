@@ -1,0 +1,13 @@
+--plural=tasks
+
+one entity.task has 
+    title with at most 200 characters,
+    status as enums "todo", "in-progress", "complete", "archived" with default "todo",
+    priority as enums "high", "medium", "low" with default "medium",
+    one entity.user with fieldname reporter
+    one entity.team
+one entity.task may have 
+    description,
+    one entity.user with fieldname assignee,
+    estimate as time-dd:hh:mm,
+    due-date as date

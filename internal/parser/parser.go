@@ -14,7 +14,7 @@ const suffix = ".entity.kh"
 
 var (
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-	types       = []string{"text", "number", "decimal", "date", "yes-no", "email"}
+	types       = []string{"text", "number", "decimal", "date", "yes-no", "email", "enums", "time-dd:hh:mm"}
 	reserved    = []string{"one", "the", "has", "have", "may", "many", "unique",
 		"as", "with", "at", "and", "no", "its", "id", "authenticates"}
 )
@@ -76,15 +76,7 @@ func (p *sentence) parse() error {
 		p.file.Relations = append(p.file.Relations, Relation{Target: target, Many: true, Optional: optional, Line: line})
 		return p.end()
 	}
-	if p.accept("one") {
-		target, err := p.entity()
-		if err != nil {
-			return err
-		}
-		p.file.Relations = append(p.file.Relations, Relation{Target: target, Optional: optional, Line: line})
-		return p.end()
-	}
-	return p.fields(optional)
+	return p.items(optional)
 }
 
 // plural reads: --plural=<word>
@@ -172,17 +164,27 @@ func (p *sentence) deleteRule() error {
 	return p.end()
 }
 
-// fields reads a comma-separated field list.
+// items reads a list of fields and single links.
+// Commas or new lines separate them.
 // Nothing is kept unless the whole sentence is valid.
-func (p *sentence) fields(optional bool) error {
+func (p *sentence) items(optional bool) error {
 	var fields []Field
+	var links []Relation
 	for {
-		f, err := p.field(optional)
-		if err != nil {
-			return err
+		if p.peek() == "one" {
+			link, err := p.link(optional)
+			if err != nil {
+				return err
+			}
+			links = append(links, link)
+		} else {
+			f, err := p.field(optional)
+			if err != nil {
+				return err
+			}
+			fields = append(fields, f)
 		}
-		fields = append(fields, f)
-		if !p.accept(",") {
+		if !p.accept(",") && !p.newLine() {
 			break
 		}
 	}
@@ -190,7 +192,32 @@ func (p *sentence) fields(optional bool) error {
 		return err
 	}
 	p.file.Fields = append(p.file.Fields, fields...)
+	p.file.Relations = append(p.file.Relations, links...)
 	return nil
+}
+
+// link reads: one entity.<other> [with fieldname <name>]
+func (p *sentence) link(optional bool) (Relation, error) {
+	r := Relation{Optional: optional, Line: p.tokens[p.pos].line}
+	p.pos++
+	var err error
+	if r.Target, err = p.entity(); err != nil {
+		return r, err
+	}
+	if p.accept("with", "fieldname") {
+		name := p.peek()
+		if !namePattern.MatchString(name) || slices.Contains(reserved, name) {
+			return r, p.fail("expected a link name")
+		}
+		r.Name = name
+		p.pos++
+	}
+	return r, nil
+}
+
+// newLine reports whether the next word starts a new line.
+func (p *sentence) newLine() bool {
+	return p.pos > 0 && p.pos < len(p.tokens) && p.tokens[p.pos].line > p.tokens[p.pos-1].line
 }
 
 // field reads: [unique] <name> [as <type>] [with <limit> [and <limit>]]
@@ -210,6 +237,27 @@ func (p *sentence) field(optional bool) (Field, error) {
 		}
 		f.Type = p.peek()
 		p.pos++
+		if f.Type == "time-dd:hh:mm" {
+			f.Type = "time"
+		}
+		if f.Type == "enums" {
+			if err := p.values(&f); err != nil {
+				return f, err
+			}
+		}
+	}
+
+	if p.accept("with", "default") {
+		value, ok := p.quoted()
+		if !ok {
+			return f, p.fail(`expected a value in "quotes"`)
+		}
+		if f.Type != "enums" {
+			p.pos--
+			return f, p.fail("defaults only work on enums so far")
+		}
+		f.Default = &value
+		return f, nil
 	}
 
 	if p.accept("with") {
@@ -233,6 +281,38 @@ func (p *sentence) field(optional bool) (Field, error) {
 		}
 	}
 	return f, nil
+}
+
+// values reads the quoted choices of an enum.
+func (p *sentence) values(f *Field) error {
+	for {
+		value, ok := p.quoted()
+		if !ok {
+			return p.fail(`expected a value in "quotes"`)
+		}
+		if slices.Contains(f.Values, value) {
+			p.pos--
+			return p.fail("this value is listed twice")
+		}
+		f.Values = append(f.Values, value)
+		// A comma before anything else ends the field.
+		more := p.pos+1 < len(p.tokens) && p.tokens[p.pos].text == "," &&
+			strings.HasPrefix(p.tokens[p.pos+1].text, `"`)
+		if !more {
+			return nil
+		}
+		p.pos++
+	}
+}
+
+// quoted reads one "quoted" word.
+func (p *sentence) quoted() (string, bool) {
+	text := p.peek()
+	if len(text) < 3 || text[0] != '"' || text[len(text)-1] != '"' {
+		return "", false
+	}
+	p.pos++
+	return text[1 : len(text)-1], true
 }
 
 // limit reads: at most|least <number>

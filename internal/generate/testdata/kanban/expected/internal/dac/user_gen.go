@@ -14,6 +14,9 @@ type UserStore interface {
 	Create(ctx context.Context, record *domain.User, passwordHash string) error
 	EmailExists(ctx context.Context, value string) (bool, error)
 	Credentials(ctx context.Context, value string) (id int64, passwordHash string, found bool, err error)
+	LockTeamOf(ctx context.Context, id int64) (*int64, error)
 	TeamOf(ctx context.Context, id int64) (*int64, error)
+	CurrentTeamName(ctx context.Context, id int64) (string, error)
 	SetTeam(ctx context.Context, id, linked int64) error
+	Exists(ctx context.Context, id int64) (bool, error)
 }

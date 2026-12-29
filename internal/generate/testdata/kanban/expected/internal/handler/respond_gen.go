@@ -9,6 +9,11 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"app/internal/domain"
@@ -47,6 +52,33 @@ func fail(w http.ResponseWriter, err error) {
 		log.Print(err)
 	}
 	reply(w, status, map[string][]string{"errors": {message}})
+}
+
+// checkOneOf allows only the listed values.
+func checkOneOf(name, value string, allowed ...string) []string {
+	if slices.Contains(allowed, value) {
+		return nil
+	}
+	return []string{name + " must be one of: " + strings.Join(allowed, ", ")}
+}
+
+var spanPattern = regexp.MustCompile(`^(\d{1,4}):([01]\d|2[0-3]):([0-5]\d)$`)
+
+// parseSpan reads an amount of time written as days:hours:minutes.
+func parseSpan(value string) (time.Duration, bool) {
+	parts := spanPattern.FindStringSubmatch(value)
+	if parts == nil {
+		return 0, false
+	}
+	days, _ := strconv.Atoi(parts[1])
+	hours, _ := strconv.Atoi(parts[2])
+	minutes, _ := strconv.Atoi(parts[3])
+	return time.Duration((days*24+hours)*60+minutes) * time.Minute, true
+}
+
+func formatSpan(span time.Duration) string {
+	minutes := int(span / time.Minute)
+	return fmt.Sprintf("%02d:%02d:%02d", minutes/(24*60), minutes/60%24, minutes%60)
 }
 
 // checkPassword keeps passwords long enough and within what bcrypt reads.

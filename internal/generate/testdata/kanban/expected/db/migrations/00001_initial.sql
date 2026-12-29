@@ -13,6 +13,22 @@ CREATE TABLE users (
     team_id       bigint REFERENCES teams (id) ON DELETE RESTRICT
 );
 
+CREATE TABLE tasks (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title       varchar(200) NOT NULL,
+    status      text NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'in-progress', 'complete', 'archived')),
+    priority    text NOT NULL DEFAULT 'medium' CHECK (priority IN ('high', 'medium', 'low')),
+    description text,
+    estimate    interval,
+    due_date    date,
+    -- RESTRICT blocks deleting a user that still has tasks.
+    assignee_id bigint REFERENCES users (id) ON DELETE RESTRICT,
+    -- RESTRICT blocks deleting a user that still has tasks.
+    reporter_id bigint NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+    -- RESTRICT blocks deleting a team that still has tasks.
+    team_id     bigint NOT NULL REFERENCES teams (id) ON DELETE RESTRICT
+);
+
 CREATE TABLE kahn_sessions (
     token_hash bytea PRIMARY KEY,
     user_id    bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -21,9 +37,13 @@ CREATE TABLE kahn_sessions (
 
 CREATE UNIQUE INDEX users_email_key ON users (lower(email));
 CREATE INDEX users_team_id_idx ON users (team_id);
+CREATE INDEX tasks_assignee_id_idx ON tasks (assignee_id);
+CREATE INDEX tasks_reporter_id_idx ON tasks (reporter_id);
+CREATE INDEX tasks_team_id_idx ON tasks (team_id);
 CREATE INDEX kahn_sessions_user_id_idx ON kahn_sessions (user_id);
 
 -- +goose Down
 DROP TABLE kahn_sessions;
+DROP TABLE tasks;
 DROP TABLE users;
 DROP TABLE teams;

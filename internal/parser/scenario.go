@@ -4,13 +4,18 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 const scenarioSuffix = ".scenario.kh"
 
-// Caller keys may use capitals, such as userName.
-var keyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
+var (
+	// Caller keys may use capitals, such as userName.
+	keyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
+	// "check" and "otherwise" may carry a name in brackets.
+	namedPattern = regexp.MustCompile(`^(check|otherwise)(?:\(([A-Za-z0-9_-]+)\))?$`)
+)
 
 // Scenario is one parsed scenario file: what one request does.
 type Scenario struct {
@@ -18,16 +23,22 @@ type Scenario struct {
 	Name    string // taken from the file name
 	Checks  []Check
 	Creates []CreateLine
-	Adds    []Add
-	Message string // shown when a check fails
+	Links   []LinkLine
 	Line    int
 }
 
-// Check reads: check current entity.a has no|one entity.b
+// Check is one of two forms:
+//
+//	check current entity.a has no|one entity.b
+//	check <link> belongs to current entity.b
 type Check struct {
-	Current, Target string
-	Absent          bool // true for "no"
-	Line            int
+	Name    string // from check(NAME), or empty
+	Current string // the "has" form only
+	Link    string // the "belongs to" form only
+	Target  string
+	Absent  bool   // true for "no"
+	Message string // from the matching "otherwise"
+	Line    int
 }
 
 // CreateLine reads: create one entity.a [with ...]
@@ -39,14 +50,28 @@ type CreateLine struct {
 
 // With is one input the caller sends.
 type With struct {
-	Item string // a field name, "password" or "entity.x"
-	Key  string // the caller's name for it, empty when unchanged
+	Item      string // a field, a link, "password" or "entity.x"
+	Key       string // the caller's name for it, empty when unchanged
+	Skippable bool   // marked with "?"
 }
 
-// Add reads: add current entity.a to entity.b
-type Add struct {
-	Current, Target string
-	Line            int
+// LinkLine reads: link [current] entity.a to [current] entity.b [via entity.a.name]
+type LinkLine struct {
+	Left, Right End
+	ViaEntity   string
+	Via         string // the link name, or empty
+	Line        int
+}
+
+// End is one side of a link.
+type End struct {
+	Entity  string
+	Current bool
+}
+
+type failLine struct {
+	name, message string
+	line          int
 }
 
 // ParseScenario reads one scenario file. It reports the first problem.
@@ -56,47 +81,115 @@ func ParseScenario(path, src string) (*Scenario, error) {
 		return nil, fmt.Errorf("%s: file name must look like create-user%s", path, scenarioSuffix)
 	}
 
-	// A line starting with "with" belongs to the line above.
-	var all [][]token
-	for _, s := range sentences(src) {
-		if s[0].text == "with" && len(all) > 0 {
-			all[len(all)-1] = append(all[len(all)-1], s...)
-			continue
-		}
-		all = append(all, s)
-	}
+	all := statements(src)
 	if len(all) == 0 {
 		return nil, fmt.Errorf("%s: the file is empty", path)
 	}
 
 	s := &Scenario{Path: path, Name: name, Line: all[0][0].line}
+	var fails []failLine
 	for i, tokens := range all {
 		p := &sentence{path: path, tokens: tokens}
-		if err := p.step(s, i == 0); err != nil {
+		if err := p.step(s, &fails, i == 0); err != nil {
 			return nil, err
 		}
 	}
-	if len(s.Checks) > 0 && s.Message == "" {
-		return nil, fmt.Errorf(`%s:%d: "check" needs an "otherwise fail with" line`, path, s.Checks[0].Line)
-	}
-	return s, nil
+	return s, pair(path, s.Checks, fails)
 }
 
-// step reads one line of a scenario.
-func (p *sentence) step(s *Scenario, first bool) error {
+// statements joins wrapped lines and splits indented statements.
+func statements(src string) [][]token {
+	var all [][]token
+	for _, sentence := range sentences(src) {
+		start := 0
+		for i := 1; i < len(sentence); i++ {
+			t := sentence[i]
+			opens := t.text == "then" || namedPattern.MatchString(t.text)
+			if opens && t.line > sentence[i-1].line {
+				all = append(all, sentence[start:i])
+				start = i
+			}
+		}
+		// A line starting with "with" belongs to the line above.
+		if sentence[start].text == "with" && len(all) > 0 {
+			all[len(all)-1] = append(all[len(all)-1], sentence[start:]...)
+			continue
+		}
+		all = append(all, sentence[start:])
+	}
+	return all
+}
+
+// pair gives each check its message, by name or else in order.
+func pair(path string, checks []Check, fails []failLine) error {
+	at := func(line int, message string) error {
+		return fmt.Errorf("%s:%d: %s", path, line, message)
+	}
+	named := 0
+	for _, c := range checks {
+		if c.Name != "" {
+			named++
+		}
+	}
+	for _, f := range fails {
+		if f.name != "" {
+			named++
+		}
+	}
+	if named != 0 && named != len(checks)+len(fails) {
+		line := 1
+		if len(fails) > 0 {
+			line = fails[0].line
+		}
+		return at(line, `name every "check" and "otherwise", or none of them`)
+	}
+
+	used := make([]bool, len(fails))
+	for i := range checks {
+		c := &checks[i]
+		if c.Name != "" && slices.ContainsFunc(checks[:i], func(o Check) bool { return o.Name == c.Name }) {
+			return at(c.Line, "two checks share the name "+c.Name)
+		}
+		j := i
+		if c.Name != "" {
+			j = slices.IndexFunc(fails, func(f failLine) bool { return f.name == c.Name })
+		}
+		if j < 0 || j >= len(fails) {
+			return at(c.Line, `this "check" needs an "otherwise fail with" line`)
+		}
+		used[j] = true
+		c.Message = fails[j].message
+	}
+	if i := slices.Index(used, false); i >= 0 {
+		return at(fails[i].line, `this "otherwise" has no "check"`)
+	}
+	return nil
+}
+
+// step reads one statement of a scenario.
+func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 	line := p.tokens[0].line
-	if s.Message != "" {
-		return p.fail(`"otherwise" must be the last line`)
-	}
-	if p.accept("otherwise") {
-		return p.otherwise(s)
-	}
-	if p.accept("check") {
-		if len(s.Creates)+len(s.Adds) > 0 {
-			p.pos--
+	actions := len(s.Creates) + len(s.Links)
+
+	if m := namedPattern.FindStringSubmatch(p.peek()); m != nil {
+		p.pos++
+		word, name := m[1], m[2]
+		// The name may be written apart, as in: check (NAME)
+		if next := p.peek(); name == "" && len(next) > 2 && next[0] == '(' && next[len(next)-1] == ')' {
+			name = next[1 : len(next)-1]
+			p.pos++
+		}
+		if word == "otherwise" {
+			return p.otherwise(fails, name, line)
+		}
+		if actions > 0 || len(*fails) > 0 {
+			p.pos = 0
 			return p.fail(`"check" goes before the actions`)
 		}
-		return p.check(s, line)
+		return p.check(s, name, line)
+	}
+	if len(*fails) > 0 {
+		return p.fail(`"otherwise" lines must be last`)
 	}
 
 	then := p.accept("then")
@@ -104,40 +197,48 @@ func (p *sentence) step(s *Scenario, first bool) error {
 	case then && first:
 		p.pos--
 		return p.fail(`the first line has no "then"`)
-	case !then && !first:
+	case !then && actions > 0:
 		return p.fail(`expected "then"`)
 	}
 
 	switch {
 	case p.accept("create"):
 		return p.create(s, line)
-	case p.accept("add"):
-		return p.add(s, line)
-	case p.peek() == "update" || p.peek() == "delete" || p.peek() == "remove":
+	case p.accept("link"):
+		return p.linkLine(s, line)
+	case p.peek() == "add":
+		return p.fail(`write "link" instead of "add"`)
+	case p.peek() == "update" || p.peek() == "delete" || p.peek() == "unlink":
 		return p.fail("this action is not supported yet")
 	}
-	return p.fail(`expected "check", "create" or "add"`)
+	return p.fail(`expected "check", "create" or "link"`)
 }
 
-func (p *sentence) check(s *Scenario, line int) error {
-	if len(s.Checks) > 0 {
-		p.pos--
-		return p.fail("only one check is supported so far")
-	}
-	if err := p.expect("current"); err != nil {
-		return err
-	}
-	c := Check{Line: line}
+func (p *sentence) check(s *Scenario, name string, line int) error {
+	c := Check{Name: name, Line: line}
 	var err error
-	if c.Current, err = p.entity(); err != nil {
-		return err
-	}
-	if err := p.expect("has"); err != nil {
-		return err
-	}
-	c.Absent = p.accept("no")
-	if !c.Absent && !p.accept("one") {
-		return p.fail(`expected "no" or "one"`)
+	if !p.accept("current") {
+		c.Link = p.peek()
+		if !namePattern.MatchString(c.Link) {
+			return p.fail(`expected "current" or a link name`)
+		}
+		p.pos++
+		for _, word := range []string{"belongs", "to", "current"} {
+			if err := p.expect(word); err != nil {
+				return err
+			}
+		}
+	} else {
+		if c.Current, err = p.entity(); err != nil {
+			return err
+		}
+		if err := p.expect("has"); err != nil {
+			return err
+		}
+		c.Absent = p.accept("no")
+		if !c.Absent && !p.accept("one") {
+			return p.fail(`expected "no" or "one"`)
+		}
 	}
 	if c.Target, err = p.entity(); err != nil {
 		return err
@@ -157,21 +258,22 @@ func (p *sentence) create(s *Scenario, line int) error {
 	}
 	if p.accept("with") {
 		for {
-			item := p.peek()
+			item, skip := strings.CutSuffix(p.peek(), "?")
 			if !namePattern.MatchString(strings.TrimPrefix(item, "entity.")) {
 				return p.fail("expected a field name or entity.<name>")
 			}
 			p.pos++
-			w := With{Item: item}
+			w := With{Item: item, Skippable: skip}
 			if p.accept("=") {
-				if !keyPattern.MatchString(p.peek()) {
+				key, skip := strings.CutSuffix(p.peek(), "?")
+				if !keyPattern.MatchString(key) {
 					return p.fail("expected the name the caller sends")
 				}
-				w.Key = p.peek()
+				w.Key, w.Skippable = key, w.Skippable || skip
 				p.pos++
 			}
 			c.With = append(c.With, w)
-			if !p.accept(",") && !p.accept("and") {
+			if !p.accept(",") && !p.accept("and") && !p.newLine() {
 				break
 			}
 		}
@@ -180,47 +282,57 @@ func (p *sentence) create(s *Scenario, line int) error {
 	return p.end()
 }
 
-func (p *sentence) add(s *Scenario, line int) error {
-	if err := p.expect("current"); err != nil {
-		return err
+func (p *sentence) linkLine(s *Scenario, line int) error {
+	l := LinkLine{Line: line}
+	side := func() (End, error) {
+		end := End{Current: p.accept("current")}
+		if !end.Current {
+			p.accept("the")
+		}
+		var err error
+		if end.Entity, err = p.entity(); err != nil {
+			return end, err
+		}
+		created := slices.ContainsFunc(s.Creates, func(c CreateLine) bool { return c.Entity == end.Entity })
+		if !end.Current && !created {
+			p.pos--
+			return end, p.fail("this is used before it is introduced")
+		}
+		return end, nil
 	}
-	a := Add{Line: line}
+
 	var err error
-	if a.Current, err = p.entity(); err != nil {
+	if l.Left, err = side(); err != nil {
 		return err
 	}
 	if err := p.expect("to"); err != nil {
 		return err
 	}
-	p.accept("the")
-	if a.Target, err = p.entity(); err != nil {
+	if l.Right, err = side(); err != nil {
 		return err
 	}
-	for _, c := range s.Creates {
-		if c.Entity == a.Target {
-			s.Adds = append(s.Adds, a)
-			return p.end()
+	if p.accept("via") {
+		rest, ok := strings.CutPrefix(p.peek(), "entity.")
+		l.ViaEntity, l.Via, _ = strings.Cut(rest, ".")
+		if !ok || !namePattern.MatchString(l.ViaEntity) || !namePattern.MatchString(l.Via) {
+			return p.fail("expected entity.<name>.<link>")
 		}
+		p.pos++
 	}
-	p.pos--
-	return p.fail("this is used before it is introduced")
+	s.Links = append(s.Links, l)
+	return p.end()
 }
 
-func (p *sentence) otherwise(s *Scenario) error {
-	if len(s.Checks) == 0 {
-		p.pos--
-		return p.fail(`"otherwise" needs a "check" line`)
-	}
+func (p *sentence) otherwise(fails *[]failLine, name string, line int) error {
 	for _, word := range []string{"fail", "with"} {
 		if err := p.expect(word); err != nil {
 			return err
 		}
 	}
-	text := p.peek()
-	if len(text) < 3 || text[0] != '"' || text[len(text)-1] != '"' {
+	message, ok := p.quoted()
+	if !ok {
 		return p.fail(`expected a message in "quotes"`)
 	}
-	s.Message = text[1 : len(text)-1]
-	p.pos++
+	*fails = append(*fails, failLine{name, message, line})
 	return p.end()
 }

@@ -42,11 +42,11 @@ func (s *UserService) CreateUser(ctx context.Context, in CreateUserInput) (domai
 		return record, domain.Conflict("A user with this email already exists")
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return record, err
 	}
-	if err := s.store.Create(ctx, &record, string(hash)); err != nil {
+	if err := s.store.Create(ctx, &record, string(passwordHash)); err != nil {
 		return record, err
 	}
 	return record, nil

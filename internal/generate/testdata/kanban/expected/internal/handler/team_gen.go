@@ -11,17 +11,18 @@ import (
 
 // CreateTeamRequest is the JSON the caller sends.
 type CreateTeamRequest struct {
-	Name string `json:"name"`
+	Name *string `json:"name"`
 }
 
 // input checks the request and converts it for the service.
 func (r CreateTeamRequest) input() (in service.CreateTeamInput, problems []string) {
-	if r.Name == "" {
+	if r.Name == nil || *r.Name == "" {
 		problems = append(problems, "name is required")
 	} else {
-		problems = append(problems, checkText("name", r.Name, 0, 100, false)...)
+		value := *r.Name
+		problems = append(problems, checkText("name", value, 0, 100, false)...)
+		in.Name = value
 	}
-	in.Name = r.Name
 	return in, problems
 }
 

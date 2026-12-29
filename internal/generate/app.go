@@ -22,12 +22,14 @@ type appData struct {
 }
 
 type store struct {
-	Name, File, Var  string // User, user, users
-	Create           *create
-	Exists           bool // another entity checks that this one exists
-	Table            string
-	Getters, Setters []linkMethod // read and set this table's links
-	SignIn           *signIn      // set on the entity that authenticates
+	Name, File, Var string // User, user, users
+	Create          *create
+	Exists          bool // another entity checks that this one exists
+	Table           string
+	Getters         []getter     // read this table's links
+	Setters         []linkMethod // set them
+	Texts           []linkMethod // read a value for a message
+	SignIn          *signIn      // set on the entity that authenticates
 }
 
 type signIn struct {
@@ -37,23 +39,46 @@ type signIn struct {
 
 type linkMethod struct{ Method, Query string }
 
+type getter struct {
+	Method, Query string
+	Lock          bool
+}
+
 type create struct {
 	Method, Inner, Path   string // CreateUser, createUser, /users
 	Columns, Placeholders string
-	Inputs                []input
+	Args                  []string // record fields, in column order
+	Inputs                []input  // what the caller sends
+	Outputs               []input  // what the reply holds
+	Defaults              []assign // fields the caller cannot send
 	Uniques               []unique
 	Links                 []link
-	ResponseDates         bool
 	Password              string // the caller's key, or empty
 	Current               string // CurrentUserID, or empty when open to all
-	Check                 *check
-	Adds                  []add
+	Checks                []check
+	Own                   []own // links of the new record, from the session
+	Adds                  []add // links set after saving
 	Tx                    bool
 	Deps                  []dep // other stores the service uses
 }
 
+type assign struct{ Name, Value, Kind string }
+
+// check is one "if" in the service.
 type check struct {
-	Method, Dep, Fails, Message string
+	Method, Dep, Fails string // the "has" form
+	Sent               string // the input compared by "belongs to"
+	SentDep, SentOf    string
+	SentOptional       bool
+	Lookups            []lookup
+	Message            string // a Go expression
+}
+
+type lookup struct{ Var, Dep, Method string }
+
+type own struct {
+	Name, Dep, Method string // Method is empty for the signed-in record itself
+	Optional          bool
 }
 
 type add struct{ Method, Dep string }
@@ -62,8 +87,11 @@ type dep struct{ Var, Target string }
 
 type input struct {
 	Name, JSON, Kind string // Name, name, text
-	Optional         bool
-	AtLeast, AtMost  int // 0 means no limit
+	Optional         bool   // the stored value may be empty
+	Skippable        bool   // the caller may leave it out
+	AtLeast, AtMost  int    // 0 means no limit
+	Values           []string
+	Default          string // a Go literal, or empty
 }
 
 type unique struct {
@@ -87,18 +115,39 @@ func (i input) Type() string {
 
 // Raw is the type read from JSON, where nil shows that a value is missing.
 func (i input) Raw() string {
-	switch {
-	case i.Kind == "number" && i.Name != "":
+	switch i.Kind {
+	case "number":
 		return "*int64"
-	case i.Kind == "yes-no":
+	case "yes-no":
 		return "*bool"
-	case i.Optional:
+	}
+	return "*string"
+}
+
+// Sent is the type in the reply.
+func (i input) Sent() string {
+	if i.Kind != "date" && i.Kind != "time" {
+		return i.Type()
+	}
+	if i.Optional {
 		return "*string"
 	}
 	return "string"
 }
 
 func (i input) IsText() bool { return i.Kind == "text" || i.Kind == "email" }
+
+// Required text may not be sent as "".
+func (i input) NotEmpty() bool { return !i.Skippable && i.Raw() == "*string" }
+
+// Choices lists an enum's values as Go arguments.
+func (i input) Choices() string {
+	var out []string
+	for _, v := range i.Values {
+		out = append(out, fmt.Sprintf("%q", v))
+	}
+	return strings.Join(out, ", ")
+}
 
 // lower turns first-name into firstName and organization-id into organizationId.
 func lower(name string) string {
@@ -137,11 +186,6 @@ func collect(m *model.Model) []*store {
 		e := c.Entity
 		out := &create{Method: exported(c.Name), Path: "/" + e.Plural, Password: c.Password}
 		out.Inner = strings.ToLower(out.Method[:1]) + out.Method[1:]
-		var columns, values []string
-		column := func(name string) {
-			columns = append(columns, name)
-			values = append(values, fmt.Sprintf("$%d", len(columns)))
-		}
 		// use returns the service's name for another entity's store.
 		use := func(other *model.Entity) string {
 			target := get(other)
@@ -153,13 +197,44 @@ func collect(m *model.Model) []*store {
 			}
 			return target.Var
 		}
+		// read adds a method that reads one link of an entity's table.
+		read := func(holder *model.Entity, r model.Reference, lock bool) string {
+			s := get(holder)
+			method, tail := exported(r.Name)+"Of", " FOR SHARE"
+			if lock {
+				method, tail = "Lock"+method, " FOR UPDATE"
+			}
+			s.Getters = append(s.Getters, getter{method, fmt.Sprintf("SELECT %s_id FROM %s WHERE id = $1%s",
+				snake(r.Name), s.Table, tail), lock})
+			return method
+		}
 
-		for _, f := range c.Fields {
-			in := newInput(f.Field)
-			in.JSON = cmp.Or(f.Key, in.JSON)
-			out.Inputs = append(out.Inputs, in)
-			out.ResponseDates = out.ResponseDates || f.Type == "date"
-			column(ident(f.Name))
+		column := func(name, field string) {
+			if out.Columns != "" {
+				out.Columns += ", "
+				out.Placeholders += ", "
+			}
+			out.Columns += name
+			out.Args = append(out.Args, field)
+			out.Placeholders += fmt.Sprintf("$%d", len(out.Args))
+		}
+
+		for _, f := range e.Fields {
+			column(ident(f.Name), "record."+exported(f.Name))
+			stored := newInput(f)
+			i := slices.IndexFunc(c.Fields, func(x model.Field) bool { return x.Name == f.Name })
+			if i < 0 {
+				out.Outputs = append(out.Outputs, stored)
+				if f.Default != nil {
+					out.Defaults = append(out.Defaults, assign{stored.Name, stored.Default, f.Type})
+				}
+				continue
+			}
+			sent := c.Fields[i]
+			stored.JSON = cmp.Or(sent.Key, stored.JSON)
+			stored.Skippable = sent.Skippable
+			out.Inputs = append(out.Inputs, stored)
+			out.Outputs = append(out.Outputs, stored)
 			if !f.Unique {
 				continue
 			}
@@ -168,59 +243,107 @@ func collect(m *model.Model) []*store {
 				match = "lower(" + ident(f.Name) + ") = lower($1)"
 			}
 			out.Uniques = append(out.Uniques, unique{
-				Name:       in.Name,
+				Name:       stored.Name,
 				Constraint: snake(e.Plural) + "_" + snake(f.Name) + "_key",
 				Message: fmt.Sprintf("%s %s with this %s already exists",
-					strings.ToUpper(article(e.Name)[:1])+article(e.Name)[1:], words(e.Name), cmp.Or(f.Key, words(f.Name))),
+					strings.ToUpper(article(e.Name)[:1])+article(e.Name)[1:], words(e.Name),
+					cmp.Or(sent.Key, words(f.Name))),
 				Query:    fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %s WHERE %s)", ident(e.Plural), match),
 				Optional: f.Optional,
 			})
 		}
 
-		for _, r := range c.References {
+		for _, r := range e.References {
+			col := snake(r.Name) + "_id"
+			name := exported(r.Name + "-id")
+			column(col, "record."+name)
+			stored := input{Name: name, JSON: lower(r.Name + "-id"), Kind: "number", Optional: r.Optional}
+			i := slices.IndexFunc(c.References, func(x model.Link) bool { return x.Name == r.Name })
+			if i < 0 {
+				out.Outputs = append(out.Outputs, stored)
+				continue
+			}
+			sent := c.References[i]
+			stored.JSON = cmp.Or(sent.Key, stored.JSON)
+			stored.Skippable = sent.Skippable
+			out.Inputs = append(out.Inputs, stored)
+			out.Outputs = append(out.Outputs, stored)
 			target := get(byName[r.Target])
 			target.Exists = true
-			col := snake(r.Target) + "_id"
-			name := exported(r.Target + "-id")
-			out.Inputs = append(out.Inputs, input{Name: name, JSON: cmp.Or(r.Key, lower(r.Target+"-id")),
-				Kind: "number", Optional: r.Optional})
-			column(col)
 			out.Links = append(out.Links, link{
 				Name: name, Target: target.Name, Dep: use(byName[r.Target]),
-				Message:    "the " + words(r.Target) + " does not exist",
+				Message:    "the " + words(r.Name) + " does not exist",
 				Constraint: snake(e.Plural) + "_" + col + "_fkey",
 				Optional:   r.Optional,
 			})
 		}
 		if c.Password != "" {
-			column("password_hash")
+			column("password_hash", "passwordHash")
 		}
 
 		if c.NeedsSignIn() {
 			out.Current = "Current" + exported(m.SignIn.Name+"-id")
 		}
-		if ch := c.Check; ch != nil {
-			holder := get(m.SignIn)
-			col := snake(ch.Target) + "_id"
-			method := exported(ch.Target) + "Of"
-			holder.Getters = append(holder.Getters, linkMethod{method,
-				fmt.Sprintf("SELECT %s FROM %s WHERE id = $1 FOR UPDATE", col, holder.Table)})
-			fails := "== nil"
-			if ch.Absent {
-				fails = "!= nil"
+		for _, o := range c.Own {
+			set := own{Name: exported(o.Name + "-id"), Optional: o.Optional}
+			if o.Through != nil {
+				set.Method = read(m.SignIn, *o.Through, false)
+				set.Dep = use(m.SignIn)
 			}
-			out.Check = &check{method, use(m.SignIn), fails, ch.Message}
+			out.Own = append(out.Own, set)
 		}
-		for _, holderEntity := range c.Adds {
-			holder := get(holderEntity)
-			method := "Set" + exported(e.Name)
+		for _, ch := range c.Checks {
+			var one check
+			// Lock the row only when this request goes on to change it.
+			changes := slices.ContainsFunc(c.Back, func(b model.Back) bool { return b.Reference.Name == ch.Mine.Name })
+			one.Method = read(m.SignIn, ch.Mine, changes)
+			one.Dep = use(m.SignIn)
+			one.Fails = "== nil"
+			if ch.Absent {
+				one.Fails = "!= nil"
+			}
+			if ch.Sent != nil {
+				other := byName[ch.Sent.Target]
+				one.Sent = exported(ch.Sent.Name + "-id")
+				one.SentOf = read(other, ch.Theirs, false)
+				one.SentDep = use(other)
+				one.SentOptional = ch.Sent.Optional
+			}
+			var pieces []string
+			for _, part := range ch.Message {
+				if part.Field == "" {
+					pieces = append(pieces, fmt.Sprintf("%q", part.Text))
+					continue
+				}
+				holder := get(m.SignIn)
+				method, query := "Current", ""
+				if r := part.Through; r == nil {
+					method += holder.Name
+					query = fmt.Sprintf("SELECT COALESCE(%s::text, '') FROM %s WHERE id = $1",
+						ident(part.Field), holder.Table)
+				} else {
+					method += exported(r.Name)
+					query = fmt.Sprintf("SELECT COALESCE(t.%s::text, '') FROM %s m JOIN %s t ON t.id = m.%s_id WHERE m.id = $1",
+						ident(part.Field), holder.Table, ident(byName[r.Target].Plural), snake(r.Name))
+				}
+				method += exported(part.Field)
+				holder.Texts = append(holder.Texts, linkMethod{method, query})
+				name := fmt.Sprintf("text%d", len(one.Lookups))
+				one.Lookups = append(one.Lookups, lookup{name, use(m.SignIn), method})
+				pieces = append(pieces, name)
+			}
+			one.Message = strings.Join(pieces, " + ")
+			out.Checks = append(out.Checks, one)
+		}
+		for _, b := range c.Back {
+			holder := get(m.SignIn)
+			method := "Set" + exported(b.Reference.Name)
 			holder.Setters = append(holder.Setters, linkMethod{method,
-				fmt.Sprintf("UPDATE %s SET %s_id = $2 WHERE id = $1", holder.Table, snake(e.Name))})
-			out.Adds = append(out.Adds, add{method, use(holderEntity)})
+				fmt.Sprintf("UPDATE %s SET %s_id = $2 WHERE id = $1", holder.Table, snake(b.Reference.Name))})
+			out.Adds = append(out.Adds, add{method, use(m.SignIn)})
 		}
 
-		out.Tx = out.Check != nil || len(out.Adds) > 0
-		out.Columns, out.Placeholders = strings.Join(columns, ", "), strings.Join(values, ", ")
+		out.Tx = c.NeedsSignIn()
 		get(e).Create = out
 	}
 
@@ -228,26 +351,30 @@ func collect(m *model.Model) []*store {
 	for _, e := range m.Entities {
 		if s := stores[e.Name]; s != nil {
 			// Two scenarios can ask for the same method.
-			s.Getters = unrepeated(s.Getters)
-			s.Setters = unrepeated(s.Setters)
+			s.Getters = unrepeated(s.Getters, func(g getter) string { return g.Method })
+			s.Setters = unrepeated(s.Setters, func(l linkMethod) string { return l.Method })
+			s.Texts = unrepeated(s.Texts, func(l linkMethod) string { return l.Method })
 			list = append(list, s)
 		}
 	}
 	return list
 }
 
-func unrepeated(methods []linkMethod) []linkMethod {
-	slices.SortFunc(methods, func(a, b linkMethod) int { return cmp.Compare(a.Method, b.Method) })
-	return slices.Compact(methods)
+func unrepeated[T any](methods []T, name func(T) string) []T {
+	slices.SortFunc(methods, func(a, b T) int { return cmp.Compare(name(a), name(b)) })
+	return slices.CompactFunc(methods, func(a, b T) bool { return name(a) == name(b) })
 }
 
 func newInput(f parser.Field) input {
-	in := input{Name: exported(f.Name), JSON: lower(f.Name), Kind: f.Type, Optional: f.Optional}
+	in := input{Name: exported(f.Name), JSON: lower(f.Name), Kind: f.Type, Optional: f.Optional, Values: f.Values}
 	if f.AtLeast != nil {
 		in.AtLeast = *f.AtLeast
 	}
 	if f.AtMost != nil {
 		in.AtMost = *f.AtMost
+	}
+	if f.Default != nil {
+		in.Default = fmt.Sprintf("%q", *f.Default)
 	}
 	return in
 }
@@ -297,12 +424,16 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	}
 
 	for _, s := range data.Stores {
+		has := func(inputs []input, kinds ...string) bool {
+			return slices.ContainsFunc(inputs, func(i input) bool { return slices.Contains(kinds, i.Kind) })
+		}
 		value := struct {
 			*store
-			Module      string
-			DomainDates bool
-		}{s, module, s.Create != nil && slices.ContainsFunc(s.Create.Inputs,
-			func(i input) bool { return i.Kind == "date" })}
+			Module               string
+			InputTimes, OutDates bool // whether "time" is imported
+		}{s, module,
+			s.Create != nil && has(s.Create.Inputs, "date", "time"),
+			s.Create != nil && (has(s.Create.Inputs, "date") || has(s.Create.Outputs, "date"))}
 
 		for _, layer := range []string{"dac", "dal", "service", "handler"} {
 			if s.Create == nil && (layer == "service" || layer == "handler") {

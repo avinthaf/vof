@@ -42,6 +42,7 @@ func main() {
 	}
 	defer db.Close()
 
+	tasks := dal.NewTaskStore(db)
 	teams := dal.NewTeamStore(db)
 	users := dal.NewUserStore(db)
 	transactor := dal.NewTransactor(db)
@@ -50,6 +51,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", handler.SignIn(signIn))
 	mux.HandleFunc("POST /logout", handler.SignOut(signIn))
+	mux.HandleFunc("POST /tasks", handler.RequireSignIn(signIn, handler.CreateTask(
+		service.NewTaskService(tasks, users, transactor))))
 	mux.HandleFunc("POST /teams", handler.RequireSignIn(signIn, handler.CreateTeam(
 		service.NewTeamService(teams, users, transactor))))
 	mux.HandleFunc("POST /users", handler.CreateUser(

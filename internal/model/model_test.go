@@ -30,7 +30,7 @@ func TestOneToMany(t *testing.T) {
 		t.Fatal(err, warnings)
 	}
 	user := m.Entities[1]
-	want := Reference{Target: "organization", Optional: true, OnDelete: "block", AtLeastOne: true}
+	want := Reference{Name: "organization", Target: "organization", Optional: true, OnDelete: "block", AtLeastOne: true}
 	if user.Name != "user" || len(user.References) != 1 || user.References[0] != want {
 		t.Errorf("got %+v", user)
 	}
@@ -79,7 +79,7 @@ func TestErrors(t *testing.T) {
 		{"one entity.user has one entity.team\none entity.user has one entity.team", "", "already stated"},
 		{"one entity.user has one entity.team\none entity.user has many entity.teams", "", "contradicts"},
 		{"one entity.user has one entity.team", "one entity.team has one entity.user", "one-to-one"},
-		{"one entity.user has team\none entity.user has one entity.team", "", "clashes"},
+		{"one entity.user has team\none entity.user has one entity.team", "", "is used twice"},
 		{"one entity.user has one entity.team", "deleting one entity.team unlinks its entity.users", `cannot use "unlinks"`},
 		{"", "deleting one entity.team deletes its entity.users", "point to it"},
 		{"one entity.user has many entity.teams", "one entity.team has many entity.users\ndeleting one entity.team deletes its entity.users", "only removes links"},
@@ -104,14 +104,17 @@ func TestPlural(t *testing.T) {
 	}
 }
 
-// scenarios builds the users and teams model, then adds one scenario.
-func scenarios(t *testing.T, many, src string) error {
+// scenarios builds a small task board, then adds one scenario.
+func scenarios(t *testing.T, many, src string) (*Model, error) {
 	t.Helper()
 	m, _, err := build(t, map[string]string{
 		"user": "one entity.user has unique email as email\n" +
 			"one entity.user may have one entity.team\n" +
 			"one entity.user authenticates with email and password",
 		"team": "one entity.team has name\none entity.team " + many + " many entity.users",
+		"task": "one entity.task has title, one entity.user with fieldname reporter\n" +
+			"  one entity.team\n" +
+			"one entity.task may have note, one entity.user with fieldname assignee",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -120,29 +123,62 @@ func scenarios(t *testing.T, many, src string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m.AddScenarios([]*parser.Scenario{s})
+	return m, m.AddScenarios([]*parser.Scenario{s})
 }
 
 func TestHasMany(t *testing.T) {
 	alone := "create one entity.team"
-	if err := scenarios(t, "may have", alone); err != nil {
+	if _, err := scenarios(t, "may have", alone); err != nil {
 		t.Error(err)
 	}
-	if err := scenarios(t, "has", alone); err == nil || !strings.Contains(err.Error(), "also add one") {
+	if _, err := scenarios(t, "has", alone); err == nil || !strings.Contains(err.Error(), "also link one") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestLinksAndInputs(t *testing.T) {
+	m, err := scenarios(t, "has", `check current entity.user has one entity.team
+check assignee belongs to current entity.team
+create one entity.task with title, note, assignee?
+then link entity.task to current entity.user via entity.task.reporter
+then link entity.task to current entity.team
+otherwise fail with "Join a team"
+otherwise fail with "Not in {current entity.team.name}"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := m.Creates[0]
+	// "note" is optional, but listed without "?", so it must be sent.
+	if c.Fields[1].Name != "note" || c.Fields[1].Skippable || !c.References[0].Skippable {
+		t.Errorf("inputs: got %+v %+v", c.Fields, c.References)
+	}
+	if len(c.Own) != 2 || c.Own[0].Through != nil || c.Own[1].Through.Name != "team" || len(c.Checks) != 2 {
+		t.Errorf("got %+v", c)
+	}
+}
+
+func TestDefaultMustBeListed(t *testing.T) {
+	_, _, err := build(t, map[string]string{"task": `one entity.task has status as enums "a" with default "b"`})
+	if err == nil || !strings.Contains(err.Error(), "not one of the values") {
 		t.Errorf("got %v", err)
 	}
 }
 
 func TestScenarioErrors(t *testing.T) {
-	const add = "then create one entity.team\nthen add current entity.user to entity.team\n"
+	const reporter = "then link entity.task to current entity.user via entity.task.reporter\n"
+	const team = "then link entity.task to current entity.team\n"
 	for src, want := range map[string]string{
-		"create one entity.user with email":                                                 `"password" is missing`,
-		"create one entity.user with email=password, password":                              "twice",
-		"create one entity.user with email, password, age":                                  `has no "age"`,
-		"create one entity.team\nthen add current entity.user to entity.team":               "moving is not decided",
-		"check current entity.team has no entity.user\n" + add + `otherwise fail with "no"`: "must authenticate",
+		"create one entity.user with email":                                               `"password" is missing`,
+		"create one entity.user with email=password, password":                            "twice",
+		"create one entity.user with email, password, age":                                `has no "age"`,
+		"create one entity.user with email?, password":                                    `cannot have "?"`,
+		"create one entity.team\nthen link current entity.user to entity.team":            "moving is not decided",
+		"create one entity.task with title\n" + reporter:                                  `required link "team"`,
+		"create one entity.task with title\n" + reporter + team:                           "may have none",
+		"create one entity.task with title\nthen link entity.task to current entity.user": "pick one with",
+		"create one entity.task with title, reporter\n" + reporter:                        `set by "link"`,
 	} {
-		err := scenarios(t, "has", src)
+		_, err := scenarios(t, "has", src)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", src, err, want)
 		}

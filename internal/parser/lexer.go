@@ -11,25 +11,26 @@ type token struct {
 }
 
 // sentences splits a file into sentences of tokens.
-// A line ending in a comma, "has", "have" or "with" continues on the next line.
+// A line continues the one above when it is indented.
+// It also continues after a comma, "has", "have" or "with".
 func sentences(src string) [][]token {
 	var all [][]token
-	var current []token
 
 	for i, line := range strings.Split(src, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		current = append(current, tokens(line, i+1)...)
-		if last := current[len(current)-1].text; last == "," || last == "has" || last == "have" || last == "with" {
-			continue
+		words := tokens(line, i+1)
+		if n := len(all); n > 0 {
+			last := all[n-1][len(all[n-1])-1].text
+			indented := line[0] == ' ' || line[0] == '\t'
+			if indented || last == "," || last == "has" || last == "have" || last == "with" {
+				all[n-1] = append(all[n-1], words...)
+				continue
+			}
 		}
-		all = append(all, current)
-		current = nil
-	}
-	if current != nil {
-		all = append(all, current)
+		all = append(all, words)
 	}
 	return all
 }

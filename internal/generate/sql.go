@@ -11,6 +11,7 @@ import (
 var sqlTypes = map[string]string{
 	"text": "text", "email": "text", "number": "bigint",
 	"date": "date", "yes-no": "boolean", "decimal": "numeric",
+	"enums": "text", "time": "interval",
 }
 
 // PostgreSQL words that must be quoted when used as a name.
@@ -130,6 +131,16 @@ func migration(m *model.Model) string {
 			if !f.Optional {
 				def += " NOT NULL"
 			}
+			if f.Default != nil {
+				def += " DEFAULT " + quoteSQL(*f.Default)
+			}
+			if f.Type == "enums" {
+				var values []string
+				for _, v := range f.Values {
+					values = append(values, quoteSQL(v))
+				}
+				def += fmt.Sprintf(" CHECK (%s IN (%s))", col, strings.Join(values, ", "))
+			}
 			if f.AtLeast != nil {
 				def += fmt.Sprintf(" CHECK (char_length(%s) >= %d)", col, *f.AtLeast)
 			}
@@ -151,7 +162,7 @@ func migration(m *model.Model) string {
 
 		for _, r := range e.References {
 			target := byName[r.Target]
-			col := snake(r.Target) + "_id"
+			col := snake(r.Name) + "_id"
 			link := fmt.Sprintf("REFERENCES %s (id) ON DELETE %s", ident(target.Plural), onDelete[r.OnDelete])
 
 			def, comment := "bigint", ""
@@ -212,6 +223,11 @@ func migration(m *model.Model) string {
 	}
 	slices.Reverse(drops)
 	return up + "\n-- +goose Down\n" + strings.Join(unlinks, "") + strings.Join(drops, "")
+}
+
+// quoteSQL writes a text value inside SQL.
+func quoteSQL(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 func words(name string) string {

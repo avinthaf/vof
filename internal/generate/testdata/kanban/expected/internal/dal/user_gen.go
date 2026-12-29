@@ -27,9 +27,10 @@ func NewUserStore(db *pgxpool.Pool) *UserStore {
 // Create saves the record and sets its ID.
 func (s *UserStore) Create(ctx context.Context, record *domain.User, passwordHash string) error {
 	err := conn(ctx, s.db).QueryRow(ctx,
-		`INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id`,
+		`INSERT INTO users (name, email, team_id, password_hash) VALUES ($1, $2, $3, $4) RETURNING id`,
 		record.Name,
 		record.Email,
+		record.TeamID,
 		passwordHash,
 	).Scan(&record.ID)
 
@@ -51,6 +52,13 @@ func (s *UserStore) EmailExists(ctx context.Context, value string) (bool, error)
 	return found, err
 }
 
+// Exists reports whether a record has this ID.
+func (s *UserStore) Exists(ctx context.Context, id int64) (bool, error) {
+	var found bool
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, id).Scan(&found)
+	return found, err
+}
+
 // Credentials finds who signs in with this value.
 func (s *UserStore) Credentials(ctx context.Context, value string) (int64, string, bool, error) {
 	var id int64
@@ -62,11 +70,36 @@ func (s *UserStore) Credentials(ctx context.Context, value string) (int64, strin
 	return id, hash, err == nil, err
 }
 
-// TeamOf reads a link and locks the row until the request ends.
-func (s *UserStore) TeamOf(ctx context.Context, id int64) (*int64, error) {
+// LockTeamOf reads a link and locks the row until the request ends.
+// A missing record has no link.
+func (s *UserStore) LockTeamOf(ctx context.Context, id int64) (*int64, error) {
 	var linked *int64
 	err := conn(ctx, s.db).QueryRow(ctx, `SELECT team_id FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&linked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	return linked, err
+}
+
+// TeamOf reads a link.
+// A missing record has no link.
+func (s *UserStore) TeamOf(ctx context.Context, id int64) (*int64, error) {
+	var linked *int64
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT team_id FROM users WHERE id = $1 FOR SHARE`, id).Scan(&linked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return linked, err
+}
+
+// CurrentTeamName reads a value to show in a message.
+func (s *UserStore) CurrentTeamName(ctx context.Context, id int64) (string, error) {
+	var value string
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT COALESCE(t.name::text, '') FROM users m JOIN teams t ON t.id = m.team_id WHERE m.id = $1`, id).Scan(&value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
 }
 
 // SetTeam sets a link.

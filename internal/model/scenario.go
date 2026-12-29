@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,31 +18,59 @@ type Create struct {
 	Fields     []Field // what the caller sends
 	References []Link  // links the caller sends
 	Password   string  // the caller's key for the password, or empty
-	Check      *Check
-	Adds       []*Entity // the signed-in record gets linked through these
+	Checks     []*Check
+	Own        []Own  // links on the new record, filled from the session
+	Back       []Back // links on the signed-in record, set afterwards
 }
 
 // NeedsSignIn reports whether the request uses "current".
-func (c *Create) NeedsSignIn() bool { return c.Check != nil || len(c.Adds) > 0 }
+func (c *Create) NeedsSignIn() bool { return len(c.Checks)+len(c.Own)+len(c.Back) > 0 }
 
-// Field is an entity field with the name the caller uses.
+// Field is an entity field as this request receives it.
 type Field struct {
 	parser.Field
-	Key string // empty when the caller uses the field name
+	Key       string // empty when the caller uses the field name
+	Skippable bool   // the caller may leave it out
 }
 
-// Link is a reference with the name the caller uses.
+// Link is a reference as this request receives it.
 type Link struct {
 	Reference
-	Key string
+	Key       string
+	Skippable bool
 }
 
-// Check tests a link of the signed-in record.
-type Check struct {
-	Target  string
-	Absent  bool // fail when the link is already set
-	Message string
+// Own sets a link of the new record to "current" something.
+type Own struct {
+	Reference
+	// Through is the signed-in record's link to follow.
+	// Nil means the signed-in record itself.
+	Through *Reference
 }
+
+// Back points a link of the signed-in record at the new record.
+type Back struct{ Reference Reference }
+
+// Check is one condition that must hold.
+type Check struct {
+	// The "has" form reads this link of the signed-in record.
+	Mine   Reference
+	Absent bool // fail when the link is already set
+	// The "belongs to" form compares a sent link with Mine.
+	Sent    *Link
+	Theirs  Reference // the sent record's link to the same entity
+	Message []Part
+}
+
+// Part is a piece of a message: plain text, or a value to look up.
+type Part struct {
+	Text    string
+	Field   string     // set for a lookup
+	Through *Reference // nil reads the signed-in record itself
+}
+
+var placeholder = regexp.MustCompile(`\{([^{}]*)\}`)
+var currentValue = regexp.MustCompile(`^current entity\.([a-z0-9-]+)\.([a-z0-9-]+)$`)
 
 // AddScenarios checks the scenarios against the entities and adds them.
 func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
@@ -78,9 +107,16 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		seen[e.Name] = s.Path
 
 		c := &Create{Name: s.Name, Entity: e}
-		c.inputs(line, func(format string, args ...any) { fail(line.Line, format, args...) })
-		m.current(s, c, fail)
-		m.requiredLinks(c, func(format string, args ...any) { fail(line.Line, format, args...) })
+		createFail := func(format string, args ...any) { fail(line.Line, format, args...) }
+		before := len(errs)
+		m.links(s, c, fail)
+		c.inputs(line, createFail)
+		// Checks read the inputs, so those must be right first.
+		if len(errs) == before {
+			m.checks(s, c, fail)
+			m.guarded(s, c, fail)
+			m.requiredLinks(c, createFail)
+		}
 		m.Creates = append(m.Creates, c)
 	}
 	return errors.Join(errs...)
@@ -94,48 +130,151 @@ func (m *Model) entity(name string) *Entity {
 	return m.Entities[i]
 }
 
+// linksTo lists the references of e that point at target.
+func linksTo(e *Entity, target string) []Reference {
+	var out []Reference
+	for _, r := range e.References {
+		if r.Target == target {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// through finds how to reach "current entity.<name>" from the session.
+// A nil reference means it is the signed-in record itself.
+func (m *Model) through(name string) (*Reference, error) {
+	me := m.SignIn
+	switch {
+	case me == nil:
+		return nil, errors.New(`"current" needs an entity that authenticates`)
+	case name == me.Name:
+		return nil, nil
+	case m.entity(name) == nil:
+		return nil, fmt.Errorf("unknown entity.%s: add %s.entity.kh", name, name)
+	}
+	found := linksTo(me, name)
+	if len(found) != 1 {
+		return nil, fmt.Errorf("\"current entity.%s\" needs entity.%s to have exactly one link to it", name, me.Name)
+	}
+	return &found[0], nil
+}
+
+// links works out what each "link" line sets.
+func (m *Model) links(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
+	for _, l := range s.Links {
+		if l.Left.Current == l.Right.Current {
+			fail(l.Line, "\"link\" joins the new record with a \"current\" one for now")
+			continue
+		}
+		fresh, current := l.Left, l.Right
+		if l.Left.Current {
+			fresh, current = l.Right, l.Left
+		}
+		path, err := m.through(current.Entity)
+		if err != nil {
+			fail(l.Line, "%v", err)
+			continue
+		}
+
+		// Either record may hold the link.
+		type choice struct {
+			ref  Reference
+			back bool
+		}
+		var choices []choice
+		if l.Via == "" || l.ViaEntity == fresh.Entity {
+			for _, r := range linksTo(c.Entity, current.Entity) {
+				choices = append(choices, choice{r, false})
+			}
+		}
+		if path == nil && (l.Via == "" || l.ViaEntity == current.Entity) {
+			for _, r := range linksTo(m.SignIn, fresh.Entity) {
+				choices = append(choices, choice{r, true})
+			}
+		}
+		if l.Via != "" {
+			choices = slices.DeleteFunc(choices, func(x choice) bool { return x.ref.Name != l.Via })
+		}
+		switch {
+		case len(choices) == 0:
+			fail(l.Line, "no entity file links entity.%s and entity.%s this way", fresh.Entity, current.Entity)
+		case len(choices) > 1:
+			fail(l.Line, "several links fit, so pick one with \"via entity.%s.<link>\"", fresh.Entity)
+		case choices[0].back:
+			c.Back = append(c.Back, Back{choices[0].ref})
+		case slices.ContainsFunc(c.Own, func(o Own) bool { return o.Name == choices[0].ref.Name }):
+			fail(l.Line, "this link is already set")
+		default:
+			c.Own = append(c.Own, Own{choices[0].ref, path})
+		}
+	}
+}
+
 // inputs works out what the caller sends.
 func (c *Create) inputs(line parser.CreateLine, fail func(string, ...any)) {
 	e := c.Entity
-	listed := map[string]string{} // item to caller key
+	listed := map[string]parser.With{}
 	for _, w := range line.With {
-		if _, ok := listed[w.Item]; ok {
+		item := strings.TrimPrefix(w.Item, "entity.")
+		if _, ok := listed[item]; ok {
 			fail("%s is listed twice", w.Item)
 		}
-		listed[w.Item] = w.Key
+		listed[item] = w
 	}
 	every := line.With == nil
 
 	for _, f := range e.Fields {
-		key, ok := listed[f.Name]
-		if ok || every {
-			c.Fields = append(c.Fields, Field{f, key})
-		} else if !f.Optional {
+		w, ok := listed[f.Name]
+		delete(listed, f.Name)
+		hasFallback := f.Optional || f.Default != nil
+		switch {
+		case every:
+			c.Fields = append(c.Fields, Field{f, "", hasFallback})
+		case ok:
+			if w.Skippable && !hasFallback {
+				fail("%q is required with no default, so it cannot have \"?\"", f.Name)
+			}
+			c.Fields = append(c.Fields, Field{f, w.Key, w.Skippable})
+		case !hasFallback:
 			fail("the required field %q is missing from \"with\"", f.Name)
 		}
-		delete(listed, f.Name)
 	}
 	for _, r := range e.References {
-		item := "entity." + r.Target
-		key, ok := listed[item]
-		if ok || every {
-			c.References = append(c.References, Link{r, key})
-		} else if !r.Optional {
-			fail("the required %s is missing from \"with\"", item)
+		w, ok := listed[r.Name]
+		delete(listed, r.Name)
+		if slices.ContainsFunc(c.Own, func(o Own) bool { return o.Name == r.Name }) {
+			if ok {
+				fail("%q is set by \"link\", so the caller cannot send it", r.Name)
+			}
+			continue
 		}
-		delete(listed, item)
+		switch {
+		case every:
+			c.References = append(c.References, Link{r, "", r.Optional})
+		case ok:
+			if w.Skippable && !r.Optional {
+				fail("%q is required, so it cannot have \"?\"", r.Name)
+			}
+			c.References = append(c.References, Link{r, w.Key, w.Skippable})
+		case !r.Optional:
+			fail("the required link %q is missing from \"with\"", r.Name)
+		}
 	}
 	if e.SignIn != "" {
-		key, ok := listed["password"]
+		w, ok := listed["password"]
 		if !ok && !every {
 			fail(`"password" is missing from "with"`)
 		}
-		c.Password = cmp.Or(key, "password")
+		if w.Skippable {
+			fail(`"password" cannot have "?"`)
+		}
+		c.Password = cmp.Or(w.Key, "password")
 		delete(listed, "password")
 	}
 
 	for _, w := range line.With {
-		if _, unknown := listed[w.Item]; unknown {
+		if _, unknown := listed[strings.TrimPrefix(w.Item, "entity.")]; unknown {
 			fail("entity.%s has no %q to set here", e.Name, w.Item)
 		}
 	}
@@ -145,7 +284,7 @@ func (c *Create) inputs(line parser.CreateLine, fail func(string, ...any)) {
 		sent = append(sent, cmp.Or(f.Key, camel(f.Name)))
 	}
 	for _, r := range c.References {
-		sent = append(sent, cmp.Or(r.Key, camel(r.Target+"-id")))
+		sent = append(sent, cmp.Or(r.Key, camel(r.Name+"-id")))
 	}
 	if c.Password != "" {
 		sent = append(sent, c.Password)
@@ -168,58 +307,99 @@ func camel(name string) string {
 	return strings.Join(words, "")
 }
 
-// current checks the lines that use the signed-in record.
-func (m *Model) current(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
-	signedIn := func(line int, name string) *Entity {
-		e := m.entity(name)
-		switch {
-		case e == nil:
-			fail(line, "unknown entity.%s: add %s.entity.kh", name, name)
-		case e.SignIn == "":
-			fail(line, "entity.%s must authenticate before it can be \"current\"", name)
-		default:
-			return e
-		}
-		return nil
-	}
-	link := func(e *Entity, target string) (Reference, bool) {
-		i := slices.IndexFunc(e.References, func(r Reference) bool { return r.Target == target })
-		if i < 0 {
-			return Reference{}, false
-		}
-		return e.References[i], true
-	}
-
+func (m *Model) checks(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
 	for _, check := range s.Checks {
-		e := signedIn(check.Line, check.Current)
-		if e == nil {
-			continue
-		}
-		if _, ok := link(e, check.Target); !ok {
-			fail(check.Line, "a check can only read a link such as \"%s has one %s\"", e.Name, check.Target)
-			continue
-		}
-		c.Check = &Check{check.Target, check.Absent, s.Message}
-	}
-
-	for _, add := range s.Adds {
-		e := signedIn(add.Line, add.Current)
-		if e == nil {
-			continue
-		}
-		r, ok := link(e, add.Target)
+		out := &Check{Absent: check.Absent}
+		path, err := m.through(check.Target)
 		switch {
-		case !ok:
-			fail(add.Line, "\"add\" needs \"one entity.%s may have one entity.%s\"", e.Name, add.Target)
+		case err != nil:
+			fail(check.Line, "%v", err)
+			continue
+		case check.Link == "" && (check.Current != m.SignIn.Name || path == nil):
+			fail(check.Line, "a check reads a link such as \"current entity.%s has one ...\"", m.SignIn.Name)
+			continue
+		case path == nil:
+			fail(check.Line, "\"belongs to\" needs a link, such as a team")
+			continue
+		}
+		out.Mine = *path
+
+		if check.Link != "" {
+			i := slices.IndexFunc(c.References, func(l Link) bool { return l.Name == check.Link })
+			if i < 0 {
+				fail(check.Line, "the caller does not send a link named %q", check.Link)
+				continue
+			}
+			theirs := linksTo(m.entity(c.References[i].Target), check.Target)
+			if len(theirs) != 1 {
+				fail(check.Line, "entity.%s needs exactly one link to entity.%s",
+					c.References[i].Target, check.Target)
+				continue
+			}
+			out.Sent, out.Theirs = &c.References[i], theirs[0]
+		}
+
+		if out.Message, err = m.message(check.Message); err != nil {
+			fail(check.Line, "%v", err)
+			continue
+		}
+		c.Checks = append(c.Checks, out)
+	}
+}
+
+// message splits text around its {current entity.x.field} parts.
+func (m *Model) message(text string) ([]Part, error) {
+	var parts []Part
+	end := 0
+	for _, at := range placeholder.FindAllStringSubmatchIndex(text, -1) {
+		if at[0] > end {
+			parts = append(parts, Part{Text: text[end:at[0]]})
+		}
+		end = at[1]
+		found := currentValue.FindStringSubmatch(text[at[2]:at[3]])
+		if found == nil {
+			return nil, fmt.Errorf("write %s as {current entity.<name>.<field>}", text[at[0]:at[1]])
+		}
+		path, err := m.through(found[1])
+		if err != nil {
+			return nil, err
+		}
+		target := m.entity(found[1])
+		if !slices.ContainsFunc(target.Fields, func(f parser.Field) bool { return f.Name == found[2] }) {
+			return nil, fmt.Errorf("entity.%s has no field %q", found[1], found[2])
+		}
+		parts = append(parts, Part{Field: found[2], Through: path})
+	}
+	if end < len(text) {
+		parts = append(parts, Part{Text: text[end:]})
+	}
+	return parts, nil
+}
+
+// guarded makes sure every "link" line has the check it depends on.
+func (m *Model) guarded(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
+	has := func(name string, absent bool) bool {
+		return slices.ContainsFunc(c.Checks, func(x *Check) bool {
+			return x.Sent == nil && x.Mine.Name == name && x.Absent == absent
+		})
+	}
+	line := s.Line
+	if len(s.Links) > 0 {
+		line = s.Links[0].Line
+	}
+	for _, o := range c.Own {
+		if t := o.Through; t != nil && t.Optional && !has(t.Name, false) {
+			fail(line, "add \"check current entity.%s has one entity.%s\": it may have none",
+				m.SignIn.Name, t.Target)
+		}
+	}
+	for _, b := range c.Back {
+		switch r := b.Reference; {
 		case !r.Optional:
-			fail(add.Line, "every %s already has a %s, and moving is not decided yet", e.Name, add.Target)
-		case len(s.Checks) == 0 || !s.Checks[0].Absent || s.Checks[0].Target != add.Target:
-			fail(add.Line, "\"add\" needs \"check current entity.%s has no entity.%s\": moving is not decided yet",
-				e.Name, add.Target)
-		case slices.Contains(c.Adds, e):
-			fail(add.Line, "this is already added")
-		default:
-			c.Adds = append(c.Adds, e)
+			fail(line, "every %s already has a %s, and moving is not decided yet", m.SignIn.Name, r.Name)
+		case !has(r.Name, true):
+			fail(line, "add \"check current entity.%s has no entity.%s\": moving is not decided yet",
+				m.SignIn.Name, r.Target)
 		}
 	}
 }
@@ -229,8 +409,10 @@ func (m *Model) requiredLinks(c *Create, fail func(string, ...any)) {
 	name := c.Entity.Name
 	for _, child := range m.Entities {
 		for _, r := range child.References {
-			if r.Target == name && r.AtLeastOne && !slices.Contains(c.Adds, child) {
-				fail("entity.%s has many entity.%s, so also add one here", name, child.Plural)
+			filled := child == m.SignIn &&
+				slices.ContainsFunc(c.Back, func(b Back) bool { return b.Reference.Name == r.Name })
+			if r.Target == name && r.AtLeastOne && !filled {
+				fail("entity.%s has many entity.%s, so also link one here", name, child.Plural)
 			}
 		}
 	}

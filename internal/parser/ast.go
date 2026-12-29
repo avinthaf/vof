@@ -20,12 +20,15 @@ type Field struct {
 	Unique   bool
 	AtLeast  *int
 	AtMost   *int
+	Values   []string // the choices of an enum
+	Default  *string
 	Line     int
 }
 
 // Relation links this entity to another one.
 type Relation struct {
 	Target   string // plural when Many is true, as written
+	Name     string // from "with fieldname", or empty
 	Many     bool
 	Optional bool
 	Line     int

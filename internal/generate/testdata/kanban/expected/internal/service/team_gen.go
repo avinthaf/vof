@@ -44,7 +44,7 @@ func (s *TeamService) createTeam(ctx context.Context, in CreateTeamInput) (domai
 	record := domain.Team{
 		Name: in.Name,
 	}
-	if linked, err := s.users.TeamOf(ctx, in.CurrentUserID); err != nil {
+	if linked, err := s.users.LockTeamOf(ctx, in.CurrentUserID); err != nil {
 		return record, err
 	} else if linked != nil {
 		return record, domain.Conflict("User is already in a team.")

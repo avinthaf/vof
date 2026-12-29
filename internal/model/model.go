@@ -30,6 +30,7 @@ type Entity struct {
 
 // Reference points from one entity to another.
 type Reference struct {
+	Name     string // the target's name unless "with fieldname" says otherwise
 	Target   string
 	Optional bool
 	OnDelete string // "block", "unlink" or "delete"
@@ -57,7 +58,7 @@ type pair struct{ from, to string }
 type builder struct {
 	entities map[string]*Entity
 	plurals  map[string]string // plural name to entity name
-	one      map[pair]claim    // "from has one to"
+	one      map[pair][]claim  // "from has one to", once per link name
 	many     map[pair]claim    // "from has many to"
 	links    map[pair]bool
 	errs     []error
@@ -72,7 +73,7 @@ func Build(files []*parser.File) (*Model, []string, error) {
 	b := &builder{
 		entities: map[string]*Entity{},
 		plurals:  map[string]string{},
-		one:      map[pair]claim{},
+		one:      map[pair][]claim{},
 		many:     map[pair]claim{},
 		links:    map[pair]bool{},
 	}
@@ -117,6 +118,9 @@ func (b *builder) addEntities(files []*parser.File) {
 			}
 			names[field.Name] = true
 			b.checkLimits(at, &field)
+			if field.Default != nil && !slices.Contains(field.Values, *field.Default) {
+				b.fail(at, "the default %q is not one of the values of %q", *field.Default, field.Name)
+			}
 			e.Fields = append(e.Fields, field)
 		}
 	}
@@ -167,16 +171,22 @@ func (b *builder) addRelations(files []*parser.File) {
 				b.fail(at, "an entity cannot relate to itself yet")
 				continue
 			}
-			claims := b.one
-			if r.Many {
-				claims = b.many
-			}
 			key := pair{f.Entity, target}
-			if first, ok := claims[key]; ok {
-				b.fail(at, "this relationship is already stated at %s", first.at)
+			if r.Many {
+				if first, ok := b.many[key]; ok {
+					b.fail(at, "this relationship is already stated at %s", first.at)
+					continue
+				}
+				b.many[key] = claim{r, at}
 				continue
 			}
-			claims[key] = claim{r, at}
+			r.Name = cmp.Or(r.Name, target)
+			i := slices.IndexFunc(b.one[key], func(c claim) bool { return c.Name == r.Name })
+			if i >= 0 {
+				b.fail(at, "this relationship is already stated at %s", b.one[key][i].at)
+				continue
+			}
+			b.one[key] = append(b.one[key], claim{r, at})
 		}
 	}
 }
@@ -184,7 +194,8 @@ func (b *builder) addRelations(files []*parser.File) {
 // resolve turns the sentences into foreign keys and many-to-many links.
 func (b *builder) resolve() {
 	for _, key := range sortedPairs(b.one) {
-		c := b.one[key]
+		claims := b.one[key]
+		c := claims[0]
 		back := pair{key.to, key.from}
 		if other, ok := b.many[key]; ok {
 			b.fail(c.at, `contradicts "has many" at %s`, other.at)
@@ -193,12 +204,15 @@ func (b *builder) resolve() {
 		if other, ok := b.one[back]; ok {
 			// Report the pair once, not from both sides.
 			if key.from < key.to {
-				b.fail(c.at, "one-to-one is not supported yet, see %s", other.at)
+				b.fail(c.at, "one-to-one is not supported yet, see %s", other[0].at)
 			}
 			continue
 		}
 		from := b.entities[key.from]
-		from.References = append(from.References, Reference{Target: key.to, Optional: c.Optional, OnDelete: "block"})
+		for _, c := range claims {
+			from.References = append(from.References,
+				Reference{Name: c.Name, Target: key.to, Optional: c.Optional, OnDelete: "block"})
+		}
 	}
 
 	for _, key := range sortedPairs(b.many) {
@@ -217,7 +231,8 @@ func (b *builder) resolve() {
 			continue // contradiction, already reported
 		}
 		child := b.entities[key.to]
-		child.References = append(child.References, Reference{Target: key.from, Optional: true, OnDelete: "block"})
+		child.References = append(child.References,
+			Reference{Name: key.from, Target: key.from, Optional: true, OnDelete: "block"})
 		b.warnings = append(b.warnings, fmt.Sprintf(
 			"%s: entity.%s does not mention entity.%s, so the link is optional",
 			c.at, key.to, key.from))
@@ -231,16 +246,37 @@ func (b *builder) resolve() {
 
 // requireMany marks the links that "has many" says must not be empty.
 func (b *builder) requireMany() {
-	for key, c := range b.many {
+	for _, key := range sortedPairs(b.many) {
+		c := b.many[key]
 		if c.Optional || b.links[key] || b.links[pair{key.to, key.from}] {
 			continue
 		}
 		child := b.entities[key.to]
+		var found []int
 		for i := range child.References {
 			if child.References[i].Target == key.from {
-				child.References[i].AtLeastOne = true
+				found = append(found, i)
 			}
 		}
+		if len(found) > 1 {
+			b.fail(c.at, `"has many" cannot tell which link to entity.%s it means, so write "may have many"`, key.from)
+		} else if len(found) == 1 {
+			child.References[found[0]].AtLeastOne = true
+		}
+	}
+}
+
+// checkNames stops fields and links from sharing a name.
+func (b *builder) checkNames(e *Entity) {
+	used := map[string]bool{}
+	for _, f := range e.Fields {
+		used[f.Name] = true
+	}
+	for _, r := range e.References {
+		if used[r.Name] || used[r.Name+"-id"] {
+			b.fail("entity."+e.Name, "%q is used twice, so name a link with \"with fieldname\"", r.Name)
+		}
+		used[r.Name] = true
 	}
 }
 
@@ -276,17 +312,6 @@ func (b *builder) addSignIn(files []*parser.File) {
 	}
 }
 
-// checkNames stops a field from clashing with a relationship.
-func (b *builder) checkNames(e *Entity) {
-	for _, r := range e.References {
-		for _, f := range e.Fields {
-			if f.Name == r.Target || f.Name == r.Target+"-id" {
-				b.fail("entity."+e.Name, "field %q clashes with the link to entity.%s", f.Name, r.Target)
-			}
-		}
-	}
-}
-
 func (b *builder) addDeleteRules(files []*parser.File) {
 	seen := map[pair]string{}
 	for _, f := range files {
@@ -311,7 +336,12 @@ func (b *builder) addDeleteRules(files []*parser.File) {
 			}
 
 			child := b.entities[target]
-			i := slices.IndexFunc(child.References, func(r Reference) bool { return r.Target == f.Entity })
+			points := func(r Reference) bool { return r.Target == f.Entity }
+			i := slices.IndexFunc(child.References, points)
+			if i >= 0 && slices.ContainsFunc(child.References[i+1:], points) {
+				b.fail(at, "several links point here, and delete rules cannot pick one yet")
+				continue
+			}
 			if i < 0 {
 				b.fail(at, "entity.%s has no %s that point to it", f.Entity, d.Target)
 				continue
@@ -331,7 +361,7 @@ func (b *builder) model() *Model {
 		if e.SignIn != "" {
 			m.SignIn = e
 		}
-		slices.SortFunc(e.References, func(x, y Reference) int { return cmp.Compare(x.Target, y.Target) })
+		slices.SortFunc(e.References, func(x, y Reference) int { return cmp.Compare(x.Name, y.Name) })
 		m.Entities = append(m.Entities, e)
 	}
 	slices.SortFunc(m.Entities, func(x, y *Entity) int { return cmp.Compare(x.Name, y.Name) })

@@ -40,9 +40,11 @@ A line starting with `#` is a comment **(proposed)**.
 | `no` | none exists |
 | `check` | reads data and tests it |
 | `create`, `update`, `delete` | changes one record |
-| `add`, `remove` | links or unlinks two records |
+| `link`, `unlink` | links or unlinks two records |
 | `then` | an action that follows an earlier line |
 | `otherwise` | what happens when a check fails |
+| `via` | picks which named link to use |
+| `belongs to` | the left record links to the right one |
 | `current` | the signed-in record that sent the request |
 | `authenticates` | records of this entity can sign in |
 | `when` | reacts to another event (not designed yet) |
@@ -55,7 +57,7 @@ Write an entity name as singular after `one` and `the`. Write it as plural after
 
 ```
 one entity.<name> [has | may have] <field> [, <field>]
-one entity.<name> [has | may have] one entity.<other>
+one entity.<name> [has | may have] one entity.<other> [with fieldname <link>]
 one entity.<name> [has | may have] many entity.<others>
 --plural=<word>
 one entity.<name> authenticates with <field> and password
@@ -95,14 +97,14 @@ Every entity gets an `id` automatically.
 Each field follows one fixed order:
 
 ```
-[unique] <name> [as <type>] [with <limit> [and <limit>]]
+[unique] <name> [as <type>] [with <limit> [and <limit>]] [with default <value>]
 ```
 
 | Position | Use it for | Example |
 |---|---|---|
 | before the name | a yes-or-no quality | `unique email` |
 | `as` | the type | `as email` |
-| `with` | a modifier that needs a value | `with at most 100 characters` |
+| `with` | a modifier that needs a value | `with default "todo"` |
 
 ### Chaining
 
@@ -118,7 +120,14 @@ A long line can wrap after a comma, `has` or `may have` **(proposed)**.
 
 A change between `has` and `may have` needs a new sentence.
 
-Relationships each get their own sentence **(proposed)**.
+A single link can join a field list:
+
+```
+one entity.task may have
+    description,
+    one entity.user with fieldname assignee,
+    due-date as date
+```
 
 A field is text unless you give a type **(proposed)**.
 
@@ -130,8 +139,40 @@ A field is text unless you give a type **(proposed)**.
 | `date` | `time.Time` | `date` |
 | `yes-no` | `bool` | `boolean` |
 | `email` | `string`, format checked | `varchar(254)` |
+| `enums` | `string` **(proposed)** | `text` with a `CHECK` **(proposed)** |
+| `time-dd:hh:mm` | `time.Duration` **(proposed)** | `interval` **(proposed)** |
 
 An optional field is a pointer in Go and allows `NULL`.
+
+### Enums
+
+```
+status as enums "todo", "in-progress", "complete"
+```
+
+The field accepts only the listed values.
+
+### Time
+
+```
+estimate as time-dd:hh:mm
+```
+
+It holds an amount of time: days, hours and minutes **(proposed)**.
+
+### Defaults
+
+```
+priority as enums "high", "medium", "low" with default "medium"
+```
+
+The default is used when the caller sends nothing.
+
+A default that is not in the enum list is a build error.
+
+A required field with a default may be left out of `with`.
+
+If `with` lists it without `?`, the caller must send it.
 
 ### Limits
 
@@ -175,6 +216,24 @@ Either entity can state the relationship. The compiler merges both sides.
 
 Version 0.1 rejects one-to-one and self-referencing relationships **(proposed)**.
 
+### Named links
+
+```
+one entity.task has one entity.user with fieldname reporter
+one entity.task may have one entity.user with fieldname assignee
+```
+
+The name lets one entity link to another twice.
+
+A link's name is used in `.kh` files. Generated code adds an ID suffix.
+
+| Where | Name |
+|---|---|
+| `.kh` files | `assignee` |
+| Database | `assignee_id` |
+| Go | `AssigneeID` |
+| JSON | `assigneeId` |
+
 ### `has many` and `may have many`
 
 | Wording | Meaning |
@@ -184,9 +243,9 @@ Version 0.1 rejects one-to-one and self-referencing relationships **(proposed)**
 
 `has many` is checked when the whole request finishes, not after each line.
 
-So a new team can be empty between `create` and `add`. Nothing else sees it.
+So a new team can be empty between `create` and `link`. Nothing else sees it.
 
-A scenario that creates a team must also add a user. Otherwise the build fails.
+A scenario that creates a team must also link a user. Otherwise the build fails.
 
 A request that would leave a team with no users fails **(proposed)**.
 
@@ -257,17 +316,18 @@ A scenario says what one request does. Its lines run from top to bottom.
 ### Sentence patterns
 
 ```
-check current entity.<a> has [no | one] entity.<b>
+check[(<name>)] current entity.<a> has [no | one] entity.<b>
+check[(<name>)] <link> belongs to current entity.<b>
 [then] create one entity.<a> [with <fields>]
 [then] update one entity.<a> [with <fields>]
 [then] delete one entity.<a>
-[then] [add | remove] current entity.<a> [to | from] entity.<b>
-otherwise fail with "<message>"
+[then] [link | unlink] [current] entity.<a> [to | from] [current] entity.<b> [via entity.<a>.<link>]
+otherwise[(<name>)] fail with "<message>"
 ```
 
 Lines appear in this order: `check`, actions, `otherwise`.
 
-The first line has no `then`. Every action after another line starts with `then`.
+The first action may drop `then` **(proposed)**. Later actions start with `then`.
 
 `check` and `otherwise` are optional. They must appear together **(proposed)**.
 
@@ -281,6 +341,35 @@ The whole scenario runs in one transaction **(proposed)**. Any failure undoes ev
 
 A failed `check` returns `409 Conflict` with the message **(proposed)**.
 
+### Checks and their messages
+
+A name pairs each `check` with its `otherwise`:
+
+```
+check(CHECK-001) current entity.user has one entity.team
+check(CHECK-002) assignee belongs to current entity.team
+create one entity.task with title, assignee?
+then link entity.task to current entity.team
+otherwise(CHECK-001) fail with "Join a team first"
+otherwise(CHECK-002) fail with "Assignee does not belong to team: {current entity.team.name}"
+```
+
+Without names, they pair in order **(proposed)**. The first `check` takes the first `otherwise`.
+
+Then both counts must match. Don't mix named and unnamed lines **(proposed)**.
+
+Checks run from the top. The first failure stops the request **(proposed)**.
+
+`assignee belongs to current entity.team` compares two team links.
+
+It passes when the assignee's team is yours. It is skipped when no assignee is sent **(proposed)**.
+
+### Messages
+
+Text in `{...}` is filled in when the request runs.
+
+State the field to print, such as `{current entity.team.name}`.
+
 ### Naming records
 
 `one` introduces a new record. After that, `entity.team` means the same record.
@@ -291,7 +380,11 @@ After `no`, `entity.team` means any team. It doesn't need introducing.
 
 `current entity.user` is whoever sent the request. Using it means the request needs sign-in.
 
-Only an entity that `authenticates` can be `current`.
+Only an entity that `authenticates` can sign in.
+
+`current entity.team` is the signed-in user's team.
+
+The compiler follows the user's link to find it. That needs exactly one link to `team`.
 
 ### Scenarios cannot create definitions
 
@@ -325,15 +418,42 @@ Here the app reads `userName` and saves it as `name`. Error messages say `userNa
 
 The compiler generates a request record, such as `CreateUserRequest`, and saves the entity.
 
+#### Inputs the caller may skip
+
+```
+create one entity.task with
+    title,
+    description?,
+    priority?
+```
+
+`?` means the caller may leave it out.
+
+A listed input without `?` must be sent. This holds even for optional fields.
+
+It only affects this request. The field stays optional in the entity file.
+
+Use it on an optional field, or one with a default **(proposed)**.
+
+A list can break onto new lines, with or without commas **(proposed)**.
+
 ### Linking records
 
-`add` uses the relationship from the entity files.
+`link` uses the relationship from the entity files.
 
-Here `user` may have one `team`. So `add` sets the user's `team_id`.
+Here `user` may have one `team`. So this sets the user's `team_id`:
 
 ```
-then add current entity.user to entity.team
+then link current entity.user to entity.team
 ```
+
+When two links could apply, `via` picks one:
+
+```
+then link entity.task to current entity.user via entity.task.reporter
+```
+
+`unlink` removes a link **(proposed)**.
 
 ### Updating a record **(proposed)**
 
@@ -392,7 +512,7 @@ one entity.team has many entity.users
 ```
 check current entity.user has no entity.team
 then create one entity.team with name
-then add current entity.user to entity.team
+then link current entity.user to entity.team
 otherwise fail with "User is already in a team."
 ```
 
@@ -446,19 +566,23 @@ A scenario adds the DAC, DAL, service and handler code it needs.
 
 Build removes generated files that are no longer needed. Run `go mod tidy` afterwards.
 
-The compiler builds `check`, `create`, `add`, `otherwise` and sign-in.
+The compiler builds sign-in, `create`, `link` and `check`.
 
 It does not build these yet:
 
-- `update`, `delete` and `remove`
+- `update`, `delete` and `unlink`
 - moving a record that is already linked
 - filling a many-to-many link
 
-For now, a scenario needs exactly one `create` line and at most one `check`.
+For now, a scenario needs exactly one `create` line.
 
 Only one entity can authenticate. Each entity can have one create scenario.
 
-`add` needs a matching `check ... has no` line.
+A default only works on an enum.
+
+Two entities cannot link to each other, even with named links.
+
+A named link cannot have a delete rule when several point to one entity.
 
 Steps 6 and 7 below are not built either.
 
@@ -487,7 +611,9 @@ The build never changes a database. You review and apply migrations yourself **(
 | Entity file defines a different entity | error |
 | Two lines contradict each other | error |
 | An entity used before it is introduced | error |
-| `current` used on an entity that doesn't `authenticate` | error |
+| `current entity.x` with no single way to find it | error |
+| A default that is not in the enum list | error |
+| A `check` with no matching `otherwise` | error |
 | `password` missing when creating an entity that authenticates | error |
 | `unlinks` used on a required relationship | error |
 | A scenario creates a `has many` record and adds nothing to it | error |
@@ -502,11 +628,11 @@ The editor will suggest entities after `entity.`. It will offer to create missin
 
 ## 12. Open questions
 
-- How does a scenario name two entities of the same kind?
+- Does a delete rule cover every named link to an entity?
 - How do checks compare field values, such as a date or status?
 - How do you rename a field without losing its data?
 - Should a scenario say whether it has an HTTP endpoint?
 - What does `kahn.snapshot.json` contain?
 - How is an event written with `when`?
 - How does a request say which existing record it means, such as a team to join?
-- What happens if `add` finds a link already set and nothing checks it?
+- What happens if `link` finds a link already set and nothing checks it?

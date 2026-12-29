@@ -50,6 +50,28 @@ deleting one entity.user unlinks its entity.posts`
 	}
 }
 
+func TestEnumsDefaultsAndNamedLinks(t *testing.T) {
+	src := `one entity.task has
+    status as enums "to do", "done" with default "to do",
+    one entity.user with fieldname reporter
+    one entity.team
+one entity.task may have
+    estimate as time-dd:hh:mm,
+    due-date as date`
+
+	f, err := Parse("task.entity.kh", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := f.Fields[0]
+	if status.Type != "enums" || len(status.Values) != 2 || *status.Default != "to do" || f.Fields[1].Type != "time" {
+		t.Errorf("fields: got %+v", f.Fields)
+	}
+	if len(f.Relations) != 2 || f.Relations[0].Name != "reporter" || f.Relations[1].Target != "team" {
+		t.Errorf("links: got %+v", f.Relations)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	cases := map[string]string{
 		"a entity.user has name":                    `1:1: expected "one"`,

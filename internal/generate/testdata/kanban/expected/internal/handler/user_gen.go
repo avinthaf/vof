@@ -11,25 +11,27 @@ import (
 
 // CreateUserRequest is the JSON the caller sends.
 type CreateUserRequest struct {
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Name     *string `json:"name"`
+	Email    *string `json:"email"`
+	Password string  `json:"password"`
 }
 
 // input checks the request and converts it for the service.
 func (r CreateUserRequest) input() (in service.CreateUserInput, problems []string) {
-	if r.Name == "" {
+	if r.Name == nil || *r.Name == "" {
 		problems = append(problems, "name is required")
 	} else {
-		problems = append(problems, checkText("name", r.Name, 0, 100, false)...)
+		value := *r.Name
+		problems = append(problems, checkText("name", value, 0, 100, false)...)
+		in.Name = value
 	}
-	in.Name = r.Name
-	if r.Email == "" {
+	if r.Email == nil || *r.Email == "" {
 		problems = append(problems, "email is required")
 	} else {
-		problems = append(problems, checkText("email", r.Email, 0, 254, true)...)
+		value := *r.Email
+		problems = append(problems, checkText("email", value, 0, 254, true)...)
+		in.Email = value
 	}
-	in.Email = r.Email
 	problems = append(problems, checkPassword("password", r.Password)...)
 	in.Password = r.Password
 	return in, problems
@@ -37,9 +39,10 @@ func (r CreateUserRequest) input() (in service.CreateUserInput, problems []strin
 
 // CreateUserResponse is the JSON sent back.
 type CreateUserResponse struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	TeamID *int64 `json:"teamId"`
 }
 
 // CreateUser handles POST /users.
@@ -60,9 +63,10 @@ func CreateUser(s *service.UserService) http.HandlerFunc {
 			return
 		}
 		response := CreateUserResponse{
-			ID:    record.ID,
-			Name:  record.Name,
-			Email: record.Email,
+			ID:     record.ID,
+			Name:   record.Name,
+			Email:  record.Email,
+			TeamID: record.TeamID,
 		}
 		reply(w, http.StatusCreated, response)
 	}
