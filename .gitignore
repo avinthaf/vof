@@ -1,3 +1,32 @@
+# macOS and editors
 .DS_Store
-*.vsix
+*.swp
+.idea/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Built programs, test output and logs
 /voc
+bin/
+*.test
+*.out
+*.log
+
+# VS Code extension build
+*.vsix
+node_modules/
+
+# Apps that "voc build" writes into a sandbox
+/sandbox/*/cmd/
+/sandbox/*/internal/
+/sandbox/*/db/
+/sandbox/*/go.mod
+/sandbox/*/go.sum
