@@ -10,28 +10,171 @@ import (
 	"testing"
 )
 
-// Whoever passes this block may change what it lists.
-func TestUpdateTask_ReporterCanChange(t *testing.T) {
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesTitle(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
 	user2 := a.newUser(row{"team_id": team})
 	me := a.signedIn(a.newUser(nil))
 	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
 	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"title": fit("New title", 0, 200)}).expect(200)
-	a.expectCount(1, "SELECT count(*) FROM tasks WHERE id = $1 AND title::text = $2", task, fit("New title", 0, 200))
-	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed'", task)
+	a.expectColumn("tasks", task, "title", "text", fit("New title", 0, 200))
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'title'", task)
 }
 
-// Whoever passes this block may change what it lists.
-func TestUpdateTask_AssigneeCanChange(t *testing.T) {
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesStatus(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"status": "archived"}).expect(200)
+	a.expectColumn("tasks", task, "status", "text", "archived")
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'status'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesPriority(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"priority": "low"}).expect(200)
+	a.expectColumn("tasks", task, "priority", "text", "low")
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'priority'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesDescription(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"description": fit("New description", 0, 0)}).expect(200)
+	a.expectColumn("tasks", task, "description", "text", fit("New description", 0, 0))
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesEstimate(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"estimate": "01:02:30"}).expect(200)
+	a.expectColumn("tasks", task, "estimate", "interval", "1 day 2 hours 30 minutes")
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'estimate'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesDueDate(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"dueDate": "2027-02-01"}).expect(200)
+	a.expectColumn("tasks", task, "due_date", "date", "2027-02-01")
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'due-date'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesAssignee(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	user3 := a.newUser(row{"team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"assigneeId": user3}).expect(200)
+	a.expectColumn("tasks", task, "assignee_id", "bigint", user3)
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'assignee'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesReporter(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	user3 := a.newUser(nil)
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"reporterId": user3}).expect(200)
+	a.expectColumn("tasks", task, "reporter_id", "bigint", user3)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_ReporterChangesTeam(t *testing.T) {
+	a := start(t)
+	me := a.signedIn(a.newUser(nil))
+	team := a.newTeam(nil)
+	task := a.newTask(row{"reporter_id": me.id, "team_id": team})
+	a.newUser(row{"team_id": team})
+	team3 := a.newTeam(nil)
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"teamId": team3}).expect(200)
+	a.expectColumn("tasks", task, "team_id", "bigint", team3)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_AssigneeChangesTitle(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
 	me := a.signedIn(a.newUser(row{"team_id": team}))
 	user2 := a.newUser(nil)
 	task := a.newTask(row{"assignee_id": me.id, "reporter_id": user2, "team_id": team})
 	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"title": fit("New title", 0, 200)}).expect(200)
-	a.expectCount(1, "SELECT count(*) FROM tasks WHERE id = $1 AND title::text = $2", task, fit("New title", 0, 200))
-	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed'", task)
+	a.expectColumn("tasks", task, "title", "text", fit("New title", 0, 200))
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'title'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_AssigneeChangesDescription(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	me := a.signedIn(a.newUser(row{"team_id": team}))
+	user2 := a.newUser(nil)
+	task := a.newTask(row{"assignee_id": me.id, "reporter_id": user2, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"description": fit("New description", 0, 0)}).expect(200)
+	a.expectColumn("tasks", task, "description", "text", fit("New description", 0, 0))
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_AssigneeChangesStatus(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	me := a.signedIn(a.newUser(row{"team_id": team}))
+	user2 := a.newUser(nil)
+	task := a.newTask(row{"assignee_id": me.id, "reporter_id": user2, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"status": "archived"}).expect(200)
+	a.expectColumn("tasks", task, "status", "text", "archived")
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'status'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_AssigneeChangesEstimate(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	me := a.signedIn(a.newUser(row{"team_id": team}))
+	user2 := a.newUser(nil)
+	task := a.newTask(row{"assignee_id": me.id, "reporter_id": user2, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"estimate": "01:02:30"}).expect(200)
+	a.expectColumn("tasks", task, "estimate", "interval", "1 day 2 hours 30 minutes")
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'estimate'", task)
+}
+
+// Whoever passes this block may change it.
+func TestUpdateTask_AssigneeChangesDueDate(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	me := a.signedIn(a.newUser(row{"team_id": team}))
+	user2 := a.newUser(nil)
+	task := a.newTask(row{"assignee_id": me.id, "reporter_id": user2, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"dueDate": "2027-02-01"}).expect(200)
+	a.expectColumn("tasks", task, "due_date", "date", "2027-02-01")
+	a.expectCount(1, "SELECT count(*) FROM task_logs WHERE task_id = $1 AND action = 'changed' AND field = 'due-date'", task)
 }
 
 // The block does not list this value.
@@ -41,7 +184,12 @@ func TestUpdateTask_AssigneeLimited(t *testing.T) {
 	me := a.signedIn(a.newUser(row{"team_id": team}))
 	user2 := a.newUser(nil)
 	task := a.newTask(row{"assignee_id": me.id, "reporter_id": user2, "team_id": team})
-	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"priority": "low"}).expect(403)
+	user3 := a.newUser(row{"team_id": team})
+	user4 := a.newUser(nil)
+	a.newTeam(nil)
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"priority": "low"}).expect(403, "["+"You do not have permission to update these fields."+"]")
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"assigneeId": user3}).expect(403, "["+"You do not have permission to update these fields."+"]")
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"reporterId": user4}).expect(403, "["+"You do not have permission to update these fields."+"]")
 }
 
 // Someone who passes no block is refused.
@@ -52,7 +200,7 @@ func TestUpdateTask_Stranger(t *testing.T) {
 	user2 := a.newUser(nil)
 	task := a.newTask(row{"assignee_id": user3, "reporter_id": user2, "team_id": team})
 	me := a.signedIn(a.newUser(nil))
-	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"title": fit("New title", 0, 200)}).expect(403, "You do not have permission to update this task.")
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"title": fit("New title", 0, 200)}).expect(403, "["+"You do not have permission to update this task."+"]")
 }
 
 // Signed out is refused.
@@ -85,8 +233,8 @@ func TestUpdateTask_EmptyTitle(t *testing.T) {
 	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"title": nil}).expect(400)
 }
 
-// One character over the limit.
-func TestUpdateTask_TitleTooLong(t *testing.T) {
+// This value is refused.
+func TestUpdateTask_TitleAtMost(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
 	user2 := a.newUser(row{"team_id": team})
@@ -105,8 +253,8 @@ func TestUpdateTask_EmptyStatus(t *testing.T) {
 	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"status": nil}).expect(400)
 }
 
-// Not one of the listed choices.
-func TestUpdateTask_UnknownStatus(t *testing.T) {
+// This value is refused.
+func TestUpdateTask_StatusChoices(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
 	user2 := a.newUser(row{"team_id": team})
@@ -125,14 +273,128 @@ func TestUpdateTask_EmptyPriority(t *testing.T) {
 	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"priority": nil}).expect(400)
 }
 
-// Not one of the listed choices.
-func TestUpdateTask_UnknownPriority(t *testing.T) {
+// This value is refused.
+func TestUpdateTask_PriorityChoices(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
 	user2 := a.newUser(row{"team_id": team})
 	me := a.signedIn(a.newUser(nil))
 	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
 	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"priority": "nonsense"}).expect(400)
+}
+
+// An optional value can be emptied.
+func TestUpdateTask_ClearsDescription(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "description": fit("New description", 0, 0), "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"description": nil}).expect(200)
+	a.expectEmpty("tasks", task, "description")
+}
+
+// An optional value can be emptied.
+func TestUpdateTask_ClearsEstimate(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "estimate": "1 day 2 hours 30 minutes", "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"estimate": nil}).expect(200)
+	a.expectEmpty("tasks", task, "estimate")
+}
+
+// This value is refused.
+func TestUpdateTask_EstimateFormat(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"estimate": "nonsense"}).expect(400)
+}
+
+// An optional value can be emptied.
+func TestUpdateTask_ClearsDueDate(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "due_date": "2027-02-01", "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"dueDate": nil}).expect(200)
+	a.expectEmpty("tasks", task, "due_date")
+}
+
+// This value is refused.
+func TestUpdateTask_DueDateFormat(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"dueDate": "nonsense"}).expect(400)
+}
+
+// The linked record does not exist.
+func TestUpdateTask_UnknownAssignee(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"assigneeId": 999999}).expect(422)
+}
+
+// An optional link can be emptied.
+func TestUpdateTask_ClearsAssignee(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"assigneeId": nil}).expect(200)
+	a.expectEmpty("tasks", task, "assignee_id")
+}
+
+// The linked record does not exist.
+func TestUpdateTask_UnknownReporter(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"reporterId": 999999}).expect(422)
+}
+
+// A required link cannot be emptied.
+func TestUpdateTask_EmptyReporter(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"reporterId": nil}).expect(400)
+}
+
+// The linked record does not exist.
+func TestUpdateTask_UnknownTeam(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"teamId": 999999}).expect(422)
+}
+
+// A required link cannot be emptied.
+func TestUpdateTask_EmptyTeam(t *testing.T) {
+	a := start(t)
+	team := a.newTeam(nil)
+	user2 := a.newUser(row{"team_id": team})
+	me := a.signedIn(a.newUser(nil))
+	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"teamId": nil}).expect(400)
 }
 
 // The entity's rule refuses it.
@@ -144,5 +406,5 @@ func TestUpdateTask_BreaksAssigneeRule(t *testing.T) {
 	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team})
 	team3 := a.newTeam(nil)
 	user3 := a.newUser(row{"team_id": team3})
-	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"assigneeId": user3}).expect(409, "Assignee does not belong to this task's team.")
+	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"assigneeId": user3}).expect(409, "[Assignee does not belong to this task's team.]")
 }

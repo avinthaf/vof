@@ -16,9 +16,12 @@ const (
 
 // List is a scenario that returns the caller's records.
 type List struct {
-	Name   string
-	Entity *Entity
-	Owner  Reference // the link of each record that must match
+	Name string
+	Path string
+	// Where each part was written. The last three may be 0.
+	Line, LimitLine, CursorLine, OrderLine int
+	Entity                                 *Entity
+	Owner                                  Reference // the link of each record that must match
 	// Through is the signed-in record's link to the same entity.
 	// Nil means Owner points at the signed-in record itself.
 	Through      *Reference
@@ -60,7 +63,8 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 		return
 	}
 
-	l := &List{Name: s.Name, Entity: e, Owner: found[0], Through: through, Cursor: g.Cursor,
+	l := &List{Name: s.Name, Path: s.Path, Line: g.Line, LimitLine: g.LimitLine,
+		CursorLine: g.CursorLine, OrderLine: g.OrderLine, Entity: e, Owner: found[0], Through: through, Cursor: g.Cursor,
 		Descending: g.Descending, Default: g.Default, Max: cmp.Or(g.Max, largestPage)}
 	l.Default = cmp.Or(l.Default, min(defaultPage, l.Max))
 	if l.Default > l.Max {

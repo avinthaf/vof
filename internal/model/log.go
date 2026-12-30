@@ -40,6 +40,7 @@ func (b *builder) addLogs(files []*parser.File, signedIn bool) {
 			b.fail(at, "voc builds entity.%s from this line: delete %s.entity.vf", other.Name, other.Name)
 		}
 		e.LogCreation, e.LogDeletion = f.Log.Creation, f.Log.Deletion
+		e.CreationLine, e.UpdatesLine, e.DeletionLine = f.Log.CreationLine, f.Log.UpdatesLine, f.Log.DeletionLine
 		if f.Log.Creation && len(f.Log.Updates) == 0 {
 			b.fail(at, "creation logs the fields of the \"updates in\" line, so add one")
 		}

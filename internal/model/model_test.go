@@ -30,7 +30,7 @@ func TestOneToMany(t *testing.T) {
 		t.Fatal(err, warnings)
 	}
 	user := m.Entities[1]
-	want := Reference{Name: "organization", Target: "organization", Optional: true, OnDelete: "block", AtLeastOne: true}
+	want := Reference{Name: "organization", Target: "organization", Optional: true, OnDelete: "block", AtLeastOne: true, Line: 2}
 	if user.Name != "user" || len(user.References) != 1 || user.References[0] != want {
 		t.Errorf("got %+v", user)
 	}

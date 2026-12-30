@@ -77,10 +77,20 @@ func TestKanban(t *testing.T) {
 
 func TestUntested(t *testing.T) {
 	got := Untested(map[string][]byte{
-		"tests/view_tasks_gen_test.go": []byte(Header + "\n" + notTested + "the order of the results\n"),
-		"internal/x_gen.go":            []byte(notTested + "ignored\n"),
+		coveragePath:        []byte(Header + "\n" + notTested + "a.vf:1: a promise (why)\n// b.vf:2: a proven one\n"),
+		"internal/x_gen.go": []byte(notTested + "ignored\n"),
 	})
-	if len(got) != 1 || got[0] != "view-tasks: the order of the results" {
+	if len(got) != 1 || got[0] != "a.vf:1: a promise (why)" {
+		t.Fatal(got)
+	}
+}
+
+// A promise no test writer handles must still be reported.
+func TestForgottenPromiseIsReported(t *testing.T) {
+	l := &ledger{known: map[string]bool{}, proven: map[string]string{}, why: map[string]string{}}
+	l.need("a", "a.vf:1", "something new")
+	got := Untested(map[string][]byte{coveragePath: l.report()})
+	if len(got) != 1 || got[0] != "a.vf:1: something new (voc writes no test for this yet)" {
 		t.Fatal(got)
 	}
 }

@@ -14,6 +14,8 @@ import (
 // Create is a scenario that stores a new record.
 type Create struct {
 	Name       string
+	Path       string
+	Line       int
 	Entity     *Entity
 	Fields     []Field // what the caller sends
 	References []Link  // links the caller sends
@@ -49,14 +51,20 @@ type Own struct {
 	// Through is the signed-in record's link to follow.
 	// Nil means the signed-in record itself.
 	Through *Reference
+	Line    int
 }
 
 // Back points a link of the signed-in record at the new record.
-type Back struct{ Reference Reference }
+type Back struct {
+	Reference Reference
+	Line      int
+}
 
 // Delete is a scenario that removes a record.
 type Delete struct {
 	Name   string
+	Path   string
+	Line   int
 	Entity *Entity
 	Checks []*Check
 }
@@ -67,6 +75,7 @@ func (d *Delete) NeedsSignIn() bool { return len(d.Checks) > 0 || d.Entity.LogDe
 // Update is a scenario that changes a record.
 type Update struct {
 	Name   string
+	Path   string
 	Entity *Entity
 	Grants []*Grant // any one that passes is enough
 }
@@ -89,6 +98,7 @@ type Grant struct {
 	Label  string // the block's "(NAME)", or empty
 	Checks []*Check
 	Names  []string // fields and links
+	Line   int      // of its "update" line
 }
 
 // Check is one condition that must hold.
@@ -104,6 +114,7 @@ type Check struct {
 	Sent    *Link
 	Theirs  Reference // the sent record's link to the same entity
 	Message []Part
+	Line    int
 }
 
 // Part is a piece of a message: plain text, or a value to look up.
@@ -180,7 +191,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		}
 		seen[e.Name] = s.Path
 
-		c := &Create{Name: s.Name, Entity: e}
+		c := &Create{Name: s.Name, Path: s.Path, Line: line.Line, Entity: e}
 		createFail := func(format string, args ...any) { fail(line.Line, format, args...) }
 		before := len(errs)
 		m.links(s, c, fail)
@@ -235,7 +246,7 @@ func (m *Model) addDelete(s *parser.Scenario, deleted map[string]string, fail fu
 		fail(line.Line, "this could leave a %s with none, which is not checked yet", r)
 	}
 
-	d := &Delete{Name: s.Name, Entity: e}
+	d := &Delete{Name: s.Name, Path: s.Path, Line: line.Line, Entity: e}
 	c := &Create{Entity: e}
 	m.checks(s, c, e, fail)
 	d.Checks = c.Checks
@@ -267,7 +278,7 @@ func (m *Model) addUpdate(s *parser.Scenario, updated map[string]string, fail fu
 		every = append(every, r.Name)
 	}
 
-	u := &Update{Name: s.Name, Entity: e}
+	u := &Update{Name: s.Name, Path: s.Path, Entity: e}
 	for _, block := range append([]*parser.Scenario{s}, s.Others...) {
 		if len(block.Updates) != 1 || len(block.Creates)+len(block.Deletes)+len(block.Links) > 0 {
 			fail(block.Line, "every block needs one \"update\" line and no other actions")
@@ -278,7 +289,7 @@ func (m *Model) addUpdate(s *parser.Scenario, updated map[string]string, fail fu
 			fail(line.Line, "every block must update entity.%s", e.Name)
 			return
 		}
-		g := &Grant{Label: block.Label, Names: line.With}
+		g := &Grant{Label: block.Label, Names: line.With, Line: line.Line}
 		if g.Names == nil {
 			g.Names = every
 		}
@@ -421,11 +432,11 @@ func (m *Model) links(s *parser.Scenario, c *Create, fail func(int, string, ...a
 		case len(choices) > 1:
 			fail(l.Line, "several links fit, so pick one with \"via entity.%s.<link>\"", fresh.Entity)
 		case choices[0].back:
-			c.Back = append(c.Back, Back{choices[0].ref})
+			c.Back = append(c.Back, Back{choices[0].ref, l.Line})
 		case slices.ContainsFunc(c.Own, func(o Own) bool { return o.Name == choices[0].ref.Name }):
 			fail(l.Line, "this link is already set")
 		default:
-			c.Own = append(c.Own, Own{choices[0].ref, path})
+			c.Own = append(c.Own, Own{choices[0].ref, path, l.Line})
 		}
 	}
 }
@@ -529,7 +540,7 @@ func camel(name string) string {
 // checks reads the "check" lines. "gone" is the deleted entity, or nil.
 func (m *Model) checks(s *parser.Scenario, c *Create, gone *Entity, fail func(int, string, ...any)) {
 	for _, check := range s.Checks {
-		out := &Check{Absent: check.Absent}
+		out := &Check{Absent: check.Absent, Line: check.Line}
 		path, err := m.through(check.Target)
 		if check.Record != "" && err == nil {
 			if err = m.record(out, check, gone, path); err == nil {

@@ -657,12 +657,16 @@ Each test gets an empty schema, which is dropped afterwards. It sets up records,
 
 `when` work runs straight after each call, so tests don't wait.
 
-`voc build` ends by listing what the tests leave out. Each file also says so at the top.
+Every line in your files is a promise. `voc` lists them all, separately from writing tests.
+
+A promise no test proves is printed, with its file, line and reason.
 
 ```
 not tested (1):
-  create-user: the minimum length of name
+  update-task.scenario.vf:3: update-task: block 1 may change team (changing it alone would break a rule)
 ```
+
+`tests/vof_coverage_gen_test.go` also names the test behind each proven promise.
 
 #### Limits
 
@@ -670,7 +674,7 @@ The tests show the code matches your files. They can't show your files say the r
 
 A rule is checked twice, in code and by the database. These tests can't tell which one refused.
 
-`when` files are tested only when they watch a link.
+Responses are checked for status, messages and IDs, not every returned value.
 
 Writing your own examples is not supported yet.
 

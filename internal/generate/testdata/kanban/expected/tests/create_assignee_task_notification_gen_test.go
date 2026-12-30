@@ -13,18 +13,18 @@ import (
 func TestCreateAssigneeTaskNotification_HappensOnCreate(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
-	user2 := a.newUser(row{"team_id": team})
+	a.newUser(row{"team_id": team})
 	user3 := a.newUser(row{"team_id": team})
 	me := a.signedIn(a.newUser(row{"name": fit("name of me", 0, 100), "team_id": team}))
 	a.call(me, "POST", "/tasks", row{"assigneeId": user3, "title": fit("New title", 0, 200)}).expect(201)
-	a.expectCount(1, "SELECT count(*) FROM notifications WHERE title = $1 AND recipient_id = $2", fit("name of me", 0, 100)+" assigned "+fit("New title", 0, 200)+" to you.", user3)
+	a.expectCount(1, "SELECT count(*) FROM notifications WHERE title = $1::text::text AND recipient_id = $2::text::bigint", fmt.Sprint(fit("name of me", 0, 100)+" assigned "+fit("New title", 0, 200)+" to you."), fmt.Sprint(user3))
 }
 
 // The check fails, so nothing is created.
 func TestCreateAssigneeTaskNotification_DoesNothingOnCreate(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
-	user2 := a.newUser(row{"team_id": team})
+	a.newUser(row{"team_id": team})
 	me := a.signedIn(a.newUser(row{"team_id": team}))
 	a.call(me, "POST", "/tasks", row{"assigneeId": me.id, "title": fit("New title", 0, 200)}).expect(201)
 	a.expectCount(0, "SELECT count(*) FROM notifications")
@@ -39,7 +39,7 @@ func TestCreateAssigneeTaskNotification_Happens(t *testing.T) {
 	task := a.newTask(row{"assignee_id": user2, "reporter_id": me.id, "team_id": team, "title": fit("title of task", 0, 200)})
 	user3 := a.newUser(row{"team_id": team})
 	a.call(me, "PATCH", fmt.Sprintf("/tasks/%d", task), row{"assigneeId": user3}).expect(200)
-	a.expectCount(1, "SELECT count(*) FROM notifications WHERE title = $1 AND recipient_id = $2", fit("name of me", 0, 100)+" assigned "+fit("title of task", 0, 200)+" to you.", user3)
+	a.expectCount(1, "SELECT count(*) FROM notifications WHERE title = $1::text::text AND recipient_id = $2::text::bigint", fmt.Sprint(fit("name of me", 0, 100)+" assigned "+fit("title of task", 0, 200)+" to you."), fmt.Sprint(user3))
 }
 
 // The check fails, so nothing is created.

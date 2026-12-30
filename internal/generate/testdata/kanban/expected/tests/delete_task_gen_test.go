@@ -25,7 +25,7 @@ func TestDeleteTask_NotReporter(t *testing.T) {
 	user2 := a.newUser(nil)
 	task := a.newTask(row{"reporter_id": user2})
 	me := a.signedIn(a.newUser(nil))
-	a.call(me, "DELETE", fmt.Sprintf("/tasks/%d", task), nil).expect(403, "You do not have permission to delete this task.")
+	a.call(me, "DELETE", fmt.Sprintf("/tasks/%d", task), nil).expect(403, "["+"You do not have permission to delete this task."+"]")
 	a.expectCount(1, "SELECT count(*) FROM tasks WHERE id = $1", task)
 }
 

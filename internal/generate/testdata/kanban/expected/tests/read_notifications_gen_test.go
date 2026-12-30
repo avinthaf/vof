@@ -48,7 +48,39 @@ func TestReadNotifications_SignedOut(t *testing.T) {
 func TestReadNotifications_PageTooBig(t *testing.T) {
 	a := start(t)
 	me := a.signedIn(a.newUser(nil))
+	a.call(me, "GET", "/notifications?pageSize=100", nil).expect(200)
 	a.call(me, "GET", "/notifications?pageSize=101", nil).expect(400)
+}
+
+// Without a size, the usual number comes back.
+func TestReadNotifications_DefaultPage(t *testing.T) {
+	a := start(t)
+	me := a.signedIn(a.newUser(nil))
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	a.newNotification(row{"recipient_id": me.id})
+	got := a.call(me, "GET", "/notifications", nil).expect(200).ids()
+	if len(got) != 20 {
+		t.Errorf("a page held %d", len(got))
+	}
 }
 
 // Two pages hold everything once.
@@ -63,7 +95,7 @@ func TestReadNotifications_Pages(t *testing.T) {
 	rest := a.call(me, "GET", "/notifications?pageSize=2&cursor="+cursor, nil).expect(200)
 	seen := append(first.ids(), rest.ids()...)
 	slices.Sort(seen)
-	if len(first.ids()) != 2 || len(seen) != 3 || len(slices.Compact(seen)) != 3 || rest.body["nextCursor"] != nil {
+	if len(first.ids()) != 2 || len(seen) != 3 || len(slices.Compact(seen)) != 3 {
 		t.Errorf("pages held %v", seen)
 	}
 }

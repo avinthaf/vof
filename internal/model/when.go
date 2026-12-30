@@ -13,6 +13,8 @@ import (
 // A worker runs it from the outbox.
 type Reaction struct {
 	Name     string
+	Path     string
+	Line     int
 	On       *Entity // the entity being watched
 	Watch    Source
 	Compares []Compare
@@ -35,6 +37,7 @@ func (s Source) IsLink() bool { return s.Link != nil && !s.Through }
 type Compare struct {
 	Left, Right Source
 	Not         bool
+	Line        int
 }
 
 // Value sets one field or link of the new record.
@@ -43,6 +46,7 @@ type Value struct {
 	Link  *Reference
 	From  *Source // a copied value, or nil for Parts
 	Parts []Text
+	Line  int
 }
 
 // Text is a piece of a quoted value: plain words, or a value to fill in.
@@ -98,7 +102,7 @@ func (m *Model) addReaction(s *parser.Scenario, fail func(int, string, ...any)) 
 		}
 	}
 
-	r := &Reaction{Name: s.Name, On: on, Create: create}
+	r := &Reaction{Name: s.Name, Path: s.Path, Line: w.Line, On: on, Create: create}
 	var err error
 	if r.Watch, err = m.source(w.Watch, on); err != nil {
 		fail(w.Line, "%v", err)
@@ -126,7 +130,7 @@ func (m *Model) addReaction(s *parser.Scenario, fail func(int, string, ...any)) 
 			fail(c.Line, "%s and %s cannot be compared", c.Left, c.Right)
 			return
 		}
-		r.Compares = append(r.Compares, Compare{left, right, c.Not})
+		r.Compares = append(r.Compares, Compare{left, right, c.Not, c.Line})
 	}
 
 	set := map[string]bool{}
@@ -144,6 +148,7 @@ func (m *Model) addReaction(s *parser.Scenario, fail func(int, string, ...any)) 
 			fail(a.Line, "%v", err)
 			return
 		}
+		value.Line = a.Line
 		r.Values = append(r.Values, value)
 	}
 
@@ -294,4 +299,20 @@ func (m *Model) chains(fail func(*Reaction)) {
 			fail(r)
 		}
 	}
+}
+
+// Name is the field or link a source starts from.
+func (s Source) Name() string {
+	if s.Link != nil {
+		return s.Link.Name
+	}
+	return s.Field.Name
+}
+
+// Name is the field or link being set.
+func (v Value) Name() string {
+	if v.Field != nil {
+		return v.Field.Name
+	}
+	return v.Link.Name
 }

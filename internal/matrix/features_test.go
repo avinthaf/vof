@@ -1,0 +1,414 @@
+//go:build matrix
+
+package matrix
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+)
+
+// A feature is one thing a project can vary.
+type feature struct {
+	name    string
+	choices []string
+}
+
+// features lists what the .vf files can say.
+var features = []feature{
+	{"signin", []string{"email", "username"}},
+	{"group", []string{"none", "may"}},
+	{"text", []string{"required", "optional", "limits", "optional-limits", "unique"}},
+	{"mail", []string{"required", "optional", "unique"}},
+	{"number", []string{"required", "optional", "unique"}},
+	{"flag", []string{"required", "optional"}},
+	{"day", []string{"required", "optional", "unique"}},
+	{"moment", []string{"required", "optional", "now"}},
+	{"span", []string{"required", "optional"}},
+	{"level", []string{"required", "optional", "default"}},
+	{"helper", []string{"none", "optional", "required"}},
+	{"note", []string{"none", "block", "remove", "clear"}},
+	{"rule", []string{"off", "on"}},
+	{"inputs", []string{"all", "listed"}},
+	{"update", []string{"none", "all", "listed", "two"}},
+	{"delete", []string{"owner", "group", "anyone", "none"}},
+	{"list", []string{"owner", "group"}},
+	{"order", []string{"none", "title-asc", "number-desc", "day-asc", "moment-desc", "level-asc", "span-desc"}},
+	{"limit", []string{"none", "small", "most"}},
+	{"cursor", []string{"off", "on"}},
+	{"log", []string{"none", "all", "updates", "deletion"}},
+	{"when", []string{"none", "link", "field"}},
+	{"compare", []string{"none", "is", "is-not"}},
+	{"plural", []string{"guessed", "stated"}},
+}
+
+type choice map[string]string
+
+// fix removes combinations the language does not allow.
+func fix(c choice) {
+	if c["group"] == "none" {
+		c["rule"], c["list"] = "off", "owner"
+		if c["delete"] == "group" {
+			c["delete"] = "owner"
+		}
+	}
+	if c["helper"] == "none" {
+		c["rule"] = "off"
+		if c["update"] == "two" {
+			c["update"] = "all"
+		}
+		if c["when"] == "link" {
+			c["when"] = "field"
+		}
+	}
+	if c["rule"] == "on" && c["group"] == "may" && c["update"] == "none" {
+		c["update"] = "all"
+	}
+	if c["when"] == "none" {
+		c["compare"] = "none"
+	}
+	if c["when"] == "link" && c["helper"] == "required" && c["update"] == "none" {
+		c["update"] = "all"
+	}
+	// Ordering by an optional field is refused.
+	needs := map[string]string{"title-asc": "", "number-desc": "number", "day-asc": "day",
+		"moment-desc": "moment", "level-asc": "level", "span-desc": "span"}
+	if field := needs[c["order"]]; field != "" && c[field] == "optional" {
+		c["order"] = "title-asc"
+	}
+	if c["update"] == "none" && (c["log"] == "all" || c["log"] == "updates") {
+		c["log"] = "deletion"
+	}
+	if c["delete"] == "none" && c["log"] == "deletion" {
+		c["log"] = "none"
+	}
+	// A delete must not change logged records unseen.
+	if c["log"] != "none" && (c["note"] == "remove" || c["note"] == "clear") {
+		c["note"] = "block"
+	}
+}
+
+// pairwise picks projects until every pair of choices appears in one.
+func pairwise(seed uint64) []choice {
+	r := rand.New(rand.NewPCG(seed, seed))
+	random := func() choice {
+		c := choice{}
+		for _, f := range features {
+			c[f.name] = f.choices[r.IntN(len(f.choices))]
+		}
+		fix(c)
+		return c
+	}
+	pairs := func(c choice) []string {
+		var out []string
+		for i, a := range features {
+			for _, b := range features[i+1:] {
+				out = append(out, a.name+"="+c[a.name]+" "+b.name+"="+c[b.name])
+			}
+		}
+		return out
+	}
+	// Only pairs that survive fix can be asked for.
+	possible := map[string]bool{}
+	for range 20000 {
+		for _, p := range pairs(random()) {
+			possible[p] = true
+		}
+	}
+	var out []choice
+	for len(possible) > 0 {
+		var best choice
+		most := 0
+		for range 400 {
+			c := random()
+			n := 0
+			for _, p := range pairs(c) {
+				if possible[p] {
+					n++
+				}
+			}
+			if n > most {
+				best, most = c, n
+			}
+		}
+		if most == 0 {
+			break
+		}
+		for _, p := range pairs(best) {
+			delete(possible, p)
+		}
+		out = append(out, best)
+	}
+	return out
+}
+
+func describe(c choice) string {
+	var out []string
+	for _, f := range features {
+		out = append(out, f.name+"="+c[f.name])
+	}
+	return strings.Join(out, " ")
+}
+
+// project writes the .vf files for one set of choices.
+func project(c choice) map[string]string {
+	files := map[string]string{}
+	group := c["group"] == "may"
+
+	login := "email"
+	loginLine := "unique email as email"
+	if c["signin"] == "username" {
+		login, loginLine = "username", "unique username with at most 40 characters"
+	}
+	account := "one entity.account has name with at most 60 characters, " + loginLine + "\n" +
+		"one entity.account authenticates with " + login + " and password\n"
+	if group {
+		account += "one entity.account may have one entity.group\n"
+		files["group.entity.vf"] = "one entity.group has name with at most 50 characters\n"
+		files["create-group.scenario.vf"] = "check current entity.account has no entity.group\n" +
+			"then create one entity.group with name\nthen link current entity.account to entity.group\n" +
+			"otherwise fail with \"You already have a group.\"\n"
+	}
+	files["account.entity.vf"] = account
+	files["create-account.scenario.vf"] = "create one entity.account with " + login + ", name, password\n"
+
+	// The item carries one field of every type.
+	required, optional := []string{"title with at most 80 characters"}, []string{}
+	add := func(kind, line string) {
+		if kind == "optional" || kind == "optional-limits" {
+			optional = append(optional, line)
+		} else {
+			required = append(required, line)
+		}
+	}
+	unique := func(kind string) string {
+		if kind == "unique" {
+			return "unique "
+		}
+		return ""
+	}
+	limits := ""
+	if strings.Contains(c["text"], "limits") {
+		limits = " with at least 3 and at most 30 characters"
+	} else if c["text"] == "unique" {
+		limits = " with at most 30 characters"
+	}
+	add(c["text"], unique(c["text"])+"code"+limits)
+	add(c["mail"], unique(c["mail"])+"contact as email")
+	add(c["number"], unique(c["number"])+"amount as number")
+	add(c["flag"], "urgent as yes-no")
+	add(c["day"], unique(c["day"])+"due-date as date")
+	now := ""
+	if c["moment"] == "now" {
+		now = " with default now"
+	}
+	add(c["moment"], "seen-at as datetime"+now)
+	add(c["span"], "effort as time-dd:hh:mm")
+	level := ` as enums "c-mid", "a-low", "b-high"`
+	if c["level"] == "default" {
+		level += ` with default "a-low"`
+	}
+	add(c["level"], "level"+level)
+
+	required = append(required, "one entity.account with fieldname owner")
+	if group {
+		required = append(required, "one entity.group")
+	}
+	switch c["helper"] {
+	case "optional":
+		optional = append(optional, "one entity.account with fieldname helper")
+	case "required":
+		required = append(required, "one entity.account with fieldname helper")
+	}
+	item := "one entity.item has\n    " + strings.Join(required, ",\n    ") + "\n"
+	if len(optional) > 0 {
+		item += "one entity.item may have\n    " + strings.Join(optional, ",\n    ") + "\n"
+	}
+	if c["rule"] == "on" {
+		item += "check helper belongs to the entity.group\notherwise fail with \"Helper is from another group.\"\n"
+	}
+	switch c["log"] {
+	case "all":
+		item += "log entity.item creation\nlog entity.item updates in title, code, amount, due-date, level\nlog entity.item deletion\n"
+	case "updates":
+		item += "log entity.item updates in title, code, level\n"
+	case "deletion":
+		item += "log entity.item deletion\n"
+	}
+	if c["plural"] == "stated" {
+		item = "--plural=things\n" + item
+	}
+	files["item.entity.vf"] = item
+
+	if c["note"] != "none" {
+		has := "has"
+		if c["note"] == "clear" {
+			has = "may have"
+		}
+		files["note.entity.vf"] = "one entity.note has body\none entity.note " + has + " one entity.item on delete " + c["note"] + "\n"
+	}
+
+	// create-item
+	create := ""
+	if group {
+		create += "check current entity.account has one entity.group\n"
+	}
+	with := ""
+	if c["inputs"] == "listed" {
+		var names []string
+		for _, line := range append(slices.Clone(required), optional...) {
+			words := strings.Fields(line)
+			name := words[0]
+			if name == "unique" {
+				name = words[1]
+			}
+			switch {
+			case name == "one":
+				if strings.HasSuffix(line, "helper") {
+					names = append(names, "helper")
+				}
+			case name == "title":
+				names = append(names, "title = heading")
+			case slices.Contains(optional, line) || strings.Contains(line, "default"):
+				names = append(names, name+"?")
+			default:
+				names = append(names, name)
+			}
+		}
+		if c["helper"] == "optional" {
+			names[slices.Index(names, "helper")] = "helper?"
+		}
+		with = " with " + strings.Join(names, ", ")
+	}
+	create += "create one entity.item" + with + "\nthen link entity.item to current entity.account via entity.item.owner\n"
+	if group {
+		create += "then link entity.item to current entity.group\notherwise fail with \"Join a group first.\"\n"
+	}
+	files["create-item.scenario.vf"] = create
+
+	own := "check entity.item belongs to current entity.account via entity.item.owner\n"
+	blockA := own + "update entity.item\notherwise fail with \"Not yours to change.\"\n"
+	switch c["update"] {
+	case "all":
+		files["update-item.scenario.vf"] = blockA
+	case "listed":
+		names := []string{"title", "code", "level", "due-date"}
+		if c["helper"] != "none" {
+			names = append(names, "helper")
+		}
+		files["update-item.scenario.vf"] = own + "update entity.item with " + strings.Join(names, ", ") +
+			"\notherwise fail with \"Not yours to change.\"\n"
+	case "two":
+		files["update-item.scenario.vf"] = "(FIRST)\n" + blockA + "\n(SECOND)\n" +
+			"check entity.item belongs to current entity.account via entity.item.helper\n" +
+			"update entity.item with title, level\notherwise fail with \"Helpers change less.\"\n"
+	}
+
+	switch c["delete"] {
+	case "owner":
+		files["delete-item.scenario.vf"] = own + "delete entity.item\notherwise fail with \"Not yours to delete.\"\n"
+	case "group":
+		files["delete-item.scenario.vf"] = "check entity.item belongs to current entity.group\ndelete entity.item\n" +
+			"otherwise fail with \"Another group owns this.\"\n"
+	case "anyone":
+		files["delete-item.scenario.vf"] = "delete entity.item\n"
+	}
+
+	items := "items"
+	if c["plural"] == "stated" {
+		items = "things"
+	}
+	list := "get entity." + items + " for current entity.account via entity.item.owner\n"
+	if c["list"] == "group" {
+		list = "get entity." + items + " for current entity.group\n"
+	}
+	switch c["limit"] {
+	case "small":
+		list += "limit to page-size with default 4 and at most 6\n"
+	case "most":
+		list += "limit to page-size with at most 50\n"
+	}
+	if c["cursor"] == "on" {
+		list += "starting after cursor\n"
+	}
+	if field, direction, ok := strings.Cut(c["order"], "-"); ok {
+		field = map[string]string{"title": "title", "number": "amount", "day": "due-date",
+			"moment": "seen-at", "level": "level", "span": "effort"}[field]
+		way := map[string]string{"asc": "ascending", "desc": "descending"}[direction]
+		list += fmt.Sprintf("order by entity.item.%s %s\n", field, way)
+	}
+	files["view-items.scenario.vf"] = list
+
+	if c["when"] != "none" {
+		files["alert.entity.vf"] = "one entity.alert has message\n" +
+			"one entity.alert may have one entity.account with fieldname target on delete remove\n"
+		watch, check, to := "helper", "", "entity.item.helper"
+		if c["when"] == "field" {
+			watch, to = "title", "entity.item.owner"
+		}
+		if c["compare"] != "none" {
+			is := map[string]string{"is": "is", "is-not": "is not"}[c["compare"]]
+			left, right := "entity.item.owner", "entity.item.helper"
+			if c["when"] == "field" || c["helper"] == "none" {
+				left, right = "entity.item.title", "entity.item.owner.name"
+			}
+			check = fmt.Sprintf("check %s %s %s\n", left, is, right)
+		}
+		text := `"Look at {entity.item.title} from {entity.item.owner.name}."`
+		when := "when entity.item." + watch + " is set\n" + check +
+			"then create entity.alert with message = " + text + ", target = " + to + "\n"
+		if check != "" {
+			when += "otherwise do nothing\n"
+		}
+		files["alert-on-item.scenario.vf"] = when
+	}
+	return files
+}
+
+// extras are shapes the choices above cannot make.
+var extras = map[string]map[string]string{
+	"messages that name things": {
+		"user.entity.vf":          "one entity.user has name with at most 40 characters, unique email as email\none entity.user authenticates with email and password\none entity.user may have one entity.team\n",
+		"team.entity.vf":          "one entity.team has name with at most 40 characters\n",
+		"create-team.scenario.vf": "check current entity.user has no entity.team\ncreate one entity.team\nthen link current entity.user to entity.team\notherwise fail with \"{current entity.user.name} is already in {current entity.team.name}.\"\n",
+	},
+	"changing accounts": {
+		"user.entity.vf":          "one entity.user has name with at most 40 characters, unique email as email\none entity.user authenticates with email and password\none entity.user may have one entity.team\n",
+		"team.entity.vf":          "one entity.team has name\n",
+		"update-user.scenario.vf": "update entity.user\n",
+		"delete-user.scenario.vf": "delete entity.user\n",
+		"view-users.scenario.vf":  "get entity.users for current entity.team\n",
+	},
+	"two of each": {
+		"user.entity.vf":           "one entity.user has name with at most 40 characters, unique email as email\none entity.user authenticates with email and password\none entity.user may have one entity.team\n",
+		"team.entity.vf":           "one entity.team has name\n",
+		"job.entity.vf":            "one entity.job has title with at most 40 characters\none entity.job has one entity.team\none entity.job may have one entity.user with fieldname doer, one entity.user with fieldname checker\ncheck doer belongs to the entity.team\notherwise fail with \"Doer is elsewhere.\"\ncheck checker belongs to the entity.team\notherwise fail with \"Checker is elsewhere.\"\n",
+		"note.entity.vf":           "one entity.note has body\none entity.note may have one entity.user on delete remove\n",
+		"create-job.scenario.vf":   "check current entity.user has one entity.team\ncreate one entity.job with title, doer?, checker?\nthen link entity.job to current entity.team\notherwise fail with \"No team.\"\n",
+		"update-job.scenario.vf":   "check entity.job belongs to current entity.team\nupdate entity.job with title, doer, checker\notherwise fail with \"Not your team.\"\n",
+		"tell-doer.scenario.vf":    "when entity.job.doer is set\nthen create entity.note with body = \"Do it\", user = entity.job.doer\n",
+		"tell-checker.scenario.vf": "when entity.job.checker is set\nthen create entity.note with body = \"Check it\", user = entity.job.checker\n",
+	},
+	"nobody signs in": {
+		"thing.entity.vf":          "one entity.thing has name with at most 40 characters, size as number\none entity.thing may have note\n",
+		"create-thing.scenario.vf": "create one entity.thing\n",
+		"update-thing.scenario.vf": "update entity.thing\n",
+		"delete-thing.scenario.vf": "delete entity.thing\n",
+	},
+	"has many": {
+		"user.entity.vf":          "one entity.user has unique email as email\none entity.user authenticates with email and password\none entity.user may have one entity.team\n",
+		"team.entity.vf":          "one entity.team has name\none entity.team has many entity.users\n",
+		"create-user.scenario.vf": "create one entity.user\n",
+		"create-team.scenario.vf": "check current entity.user has no entity.team\ncreate one entity.team\nthen link current entity.user to entity.team\notherwise fail with \"Already in a team.\"\n",
+		"view-users.scenario.vf":  "get entity.users for current entity.team\n",
+	},
+	"cascade": {
+		"user.entity.vf":          "one entity.user has unique email as email\none entity.user authenticates with email and password\n",
+		"list.entity.vf":          "one entity.list has name\none entity.list has one entity.user\n",
+		"card.entity.vf":          "one entity.card has name\none entity.card has one entity.list on delete remove\n",
+		"tag.entity.vf":           "one entity.tag has name\none entity.tag may have one entity.card on delete clear\n",
+		"pin.entity.vf":           "one entity.pin has name\none entity.pin has one entity.card on delete block\n",
+		"delete-list.scenario.vf": "check entity.list belongs to current entity.user\ndelete entity.list\notherwise fail with \"Not yours.\"\n",
+	},
+}

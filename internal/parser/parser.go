@@ -231,12 +231,12 @@ func (p *sentence) log() error {
 		if l.Creation {
 			return twice("creation")
 		}
-		l.Creation = true
+		l.Creation, l.CreationLine = true, line
 	case p.accept("deletion"):
 		if l.Deletion {
 			return twice("deletion")
 		}
-		l.Deletion = true
+		l.Deletion, l.DeletionLine = true, line
 	case p.accept("updates", "in"):
 		if len(l.Updates) > 0 {
 			return twice("updates")
@@ -259,7 +259,7 @@ func (p *sentence) log() error {
 		if err := p.end(); err != nil {
 			return err
 		}
-		l.Updates = names
+		l.Updates, l.UpdatesLine = names, line
 		return nil
 	default:
 		return p.fail(`expected "creation", "updates in" or "deletion"`)

@@ -9,13 +9,14 @@ import (
 	"testing"
 )
 
-// A good request saves the team.
+// Everything sent is saved.
 func TestCreateTeam_Works(t *testing.T) {
 	a := start(t)
 	me := a.signedIn(a.newUser(nil))
 	made := a.call(me, "POST", "/teams", row{"name": fit("New name", 0, 100)}).expect(201)
 	a.expectCount(1, "SELECT count(*) FROM teams WHERE id = $1", made.id())
-	a.expectCount(1, "SELECT count(*) FROM users WHERE id = $1 AND team_id = $2", me.id, made.id())
+	a.expectColumn("teams", made.id(), "name", "text", fit("New name", 0, 100))
+	a.expectColumn("users", me.id, "team_id", "bigint", made.id())
 }
 
 // The check refuses, and nothing is saved.
@@ -23,7 +24,7 @@ func TestCreateTeam_HasTeam(t *testing.T) {
 	a := start(t)
 	team := a.newTeam(nil)
 	me := a.signedIn(a.newUser(row{"team_id": team}))
-	a.call(me, "POST", "/teams", row{"name": fit("New name", 0, 100)}).expect(409, "User is already in a team.")
+	a.call(me, "POST", "/teams", row{"name": fit("New name", 0, 100)}).expect(409, "["+"User is already in a team."+"]")
 	a.expectCount(1, "SELECT count(*) FROM teams")
 }
 
@@ -40,8 +41,8 @@ func TestCreateTeam_MissingName(t *testing.T) {
 	a.call(me, "POST", "/teams", nil).expect(400)
 }
 
-// One character over the limit.
-func TestCreateTeam_NameTooLong(t *testing.T) {
+// This value is refused.
+func TestCreateTeam_NameAtMost(t *testing.T) {
 	a := start(t)
 	me := a.signedIn(a.newUser(nil))
 	a.call(me, "POST", "/teams", row{"name": strings.Repeat("x", 101)}).expect(400)

@@ -30,6 +30,9 @@ package dac
 
 import (
 	"context"
+{{- if .UniqueTimes}}
+	"time"
+{{- end}}
 {{if or .Create .Update .Inserts .List .Log}}
 	"{{.Module}}/internal/domain"
 {{end}})
@@ -39,7 +42,7 @@ type {{.Name}}Store interface {
 {{- if .Create}}
 	Create(ctx context.Context, record *domain.{{.Name}}{{if .Create.Password}}, passwordHash string{{end}}) error
 {{- range .Create.Uniques}}
-	{{.Name}}Exists(ctx context.Context, value string) (bool, error)
+	{{.Name}}Exists(ctx context.Context, value {{.Type}}) (bool, error)
 {{- end}}
 {{- end}}
 {{- if .SignIn}}
@@ -67,7 +70,7 @@ type {{.Name}}Store interface {
 	Find(ctx context.Context, id int64) (domain.{{$.Name}}, bool, error)
 	Update(ctx context.Context, record *domain.{{$.Name}}) error
 {{- range .Uniques}}
-	{{.Name}}Taken(ctx context.Context, value string, id int64) (bool, error)
+	{{.Name}}Taken(ctx context.Context, value {{.Type}}, id int64) (bool, error)
 {{- end}}
 {{- end}}
 {{- if .Delete}}
@@ -94,6 +97,9 @@ import (
 {{- end}}
 {{- if or .Create .Update .SignIn .Getters .Texts .Delete .PgErrors}}
 	"errors"
+{{- end}}
+{{- if .UniqueTimes}}
+	"time"
 {{- end}}
 
 {{if or .SignIn .Getters .Texts .Delete .Update}}	"github.com/jackc/pgx/v5"
@@ -149,7 +155,7 @@ func (s *{{$.Name}}Store) Create(ctx context.Context, record *domain.{{$.Name}}{
 }
 {{range .Uniques}}
 // {{.Name}}Exists reports whether the value is already in use.
-func (s *{{$.Name}}Store) {{.Name}}Exists(ctx context.Context, value string) (bool, error) {
+func (s *{{$.Name}}Store) {{.Name}}Exists(ctx context.Context, value {{.Type}}) (bool, error) {
 	var found bool
 	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, value).Scan(&found)
 	return found, err
@@ -262,7 +268,7 @@ func (s *{{$.Name}}Store) Update(ctx context.Context, record *domain.{{$.Name}})
 }
 {{range .Uniques}}
 // {{.Name}}Taken reports whether another record uses the value.
-func (s *{{$.Name}}Store) {{.Name}}Taken(ctx context.Context, value string, id int64) (bool, error) {
+func (s *{{$.Name}}Store) {{.Name}}Taken(ctx context.Context, value {{.Type}}, id int64) (bool, error) {
 	var found bool
 	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, value, id).Scan(&found)
 	return found, err

@@ -10,6 +10,8 @@ import (
 	"vof/internal/parser"
 )
 
+// ---- setting up records ----
+
 // meet arranges the records so a check passes, or fails.
 // It reports false when that contradicts what is already set.
 func (s *scene) meet(c *model.Check, record *obj, body map[string]string, pass bool) bool {
@@ -80,26 +82,129 @@ func describe(c *model.Check) string {
 	return "No" + exported(c.Mine.Name)
 }
 
-// expected is the call that checks a refusal: its status and fixed words.
-func expected(c *model.Check, creating bool) string {
-	status := "409"
-	if !creating && c.Record != nil && c.Self {
-		status = "403"
-	}
-	words := []string{status}
+// exact matches a whole error list holding one message.
+func exact(message string) string { return strconv.Quote("[" + message + "]") }
+
+// refused is the call that checks a refusal, message and all.
+// It names the records the message reads, so the text is known.
+func (w *writer) refused(s *scene, c *model.Check, status string) string {
+	var pieces []string
 	for _, part := range c.Message {
-		if part.Field == "" && strings.TrimSpace(part.Text) != "" {
-			words = append(words, strconv.Quote(part.Text))
+		if part.Field == "" {
+			pieces = append(pieces, strconv.Quote(part.Text))
+			continue
 		}
+		of := s.me
+		if part.Through != nil {
+			of = s.me.links[part.Through.Name]
+		}
+		if of == nil {
+			return "expect(" + status + ")"
+		}
+		f := field(of.entity, part.Field)
+		if !slices.Contains([]string{"text", "email", "enums", "number"}, f.Type) {
+			return "expect(" + status + ")"
+		}
+		value := of.fields[ident(f.Name)]
+		if value == "" {
+			value, _ = plain(*f, of.name)
+			of.fields[ident(f.Name)] = value
+		}
+		if f.Type == "number" {
+			value = "fmt.Sprint(" + value + ")"
+		}
+		pieces = append(pieces, value)
 	}
-	return "expect(" + strings.Join(words, ", ") + ")"
+	return fmt.Sprintf("expect(%s, \"[\"+%s+\"]\")", status, strings.Join(pieces, "+"))
 }
+
+// statusOf is what a refusal answers.
+func statusOf(c *model.Check, creating bool) string {
+	if !creating && c.Record != nil && c.Self {
+		return "403"
+	}
+	return "409"
+}
+
+// ---- values ----
 
 func count(e *model.Entity) string { return fmt.Sprintf("SELECT count(*) FROM %s", ident(e.Plural)) }
 
-func logged(e *model.Entity, action string) string {
-	return fmt.Sprintf("SELECT count(*) FROM %s_logs WHERE %s_id = $1 AND action = '%s'", snake(e.Name), snake(e.Name), action)
+// sample is a good value: what the request sends, and what gets stored.
+// Both are Go expressions.
+func sample(f parser.Field) (send, stored string) {
+	same := func(x string) (string, string) { return x, x }
+	switch f.Type {
+	case "email":
+		return same(`"new@example.com"`)
+	case "number":
+		return "700001", `"700001"`
+	case "yes-no":
+		return "true", `"true"`
+	case "date":
+		return same(`"2027-02-01"`)
+	case "datetime":
+		return same(`"2027-02-01T10:00:00Z"`)
+	case "time":
+		return `"01:02:30"`, `"1 day 2 hours 30 minutes"`
+	case "enums":
+		// A value that is not the default shows the request was read.
+		for _, v := range slices.Backward(f.Values) {
+			if f.Default == nil || v != *f.Default {
+				return same(strconv.Quote(v))
+			}
+		}
+		return same(strconv.Quote(f.Values[0]))
+	}
+	return same(fmt.Sprintf("fit(%q, %d, %d)", "New "+f.Name, limit(f.AtLeast), limit(f.AtMost)))
 }
+
+// badValue is a value that breaks one rule of a field, and no other.
+func badValue(f parser.Field, rule string) (string, bool) {
+	address := "@x.co"
+	switch rule {
+	case "at-least":
+		n := limit(f.AtLeast)
+		if f.Type == "email" {
+			return fmt.Sprintf("%q", "a@b.co"), n > len("a@b.co")
+		}
+		return fmt.Sprintf(`strings.Repeat("x", %d)`, n-1), n > 1
+	case "at-most":
+		n := limit(f.AtMost)
+		if f.Type == "email" {
+			return fmt.Sprintf(`strings.Repeat("x", %d)+%q`, n+1-len(address), address), n+1 > len(address)
+		}
+		return fmt.Sprintf(`strings.Repeat("x", %d)`, n+1), true
+	case "email":
+		return fmt.Sprintf("fit(%q, %d, %d)", "nonsense", limit(f.AtLeast), limit(f.AtMost)), true
+	}
+	return `"nonsense"`, true
+}
+
+// columnIs checks a stored value of the record with this ID expression.
+func columnIs(e *model.Entity, record string, f parser.Field, stored string) string {
+	return fmt.Sprintf("a.expectColumn(%q, %s, %q, %q, %s)", ident(e.Plural), record, ident(f.Name), sqlTypes[f.Type], stored)
+}
+
+func linkIs(e *model.Entity, record, link, to string) string {
+	return fmt.Sprintf("a.expectColumn(%q, %s, %q, \"bigint\", %s)", ident(e.Plural), record, snake(link)+"_id", to)
+}
+
+func empty(e *model.Entity, record, column string) string {
+	return fmt.Sprintf("a.expectEmpty(%q, %s, %q)", ident(e.Plural), record, column)
+}
+
+// logRow checks for one history row about a field.
+func logRow(e *model.Entity, record, action, name string) string {
+	return fmt.Sprintf("a.expectCount(1, \"SELECT count(*) FROM %s_logs WHERE %s_id = $1 AND action = '%s' AND field = '%s'\", %s)",
+		snake(e.Name), snake(e.Name), action, name, record)
+}
+
+func isLogged(e *model.Entity, name string) bool {
+	return slices.ContainsFunc(e.Log, func(l model.Logged) bool { return l.Name == name })
+}
+
+// ---- create ----
 
 // arrange sets up a create request whose checks pass, except the one at "fail".
 // It returns the new record as planned, and the request's keys.
@@ -124,20 +229,19 @@ func (w *writer) arrange(s *scene, c *model.Create, fail int) (*obj, map[string]
 	}
 	for _, f := range c.Fields {
 		if !f.Skippable {
-			key := f.Key
-			if key == "" {
-				key = lower(f.Name)
-			}
-			body[key] = sample(f.Field)
+			body[createKey(f)], _ = sample(f.Field)
 		}
 	}
 	for _, l := range c.References {
-		if _, sent := body[sentKey(l)]; sent || l.Skippable {
+		if _, sent := body[sentKey(l)]; sent {
+			continue
+		}
+		if l.Skippable {
 			continue
 		}
 		to := s.new(l.Target)
 		record.links[l.Name] = to
-		if !s.keep(record) {
+		if !s.keep(record) && fail < 0 {
 			return nil, nil, false
 		}
 		body[sentKey(l)] = s.ref(to)
@@ -149,7 +253,7 @@ func (w *writer) arrange(s *scene, c *model.Create, fail int) (*obj, map[string]
 }
 
 func (w *writer) create(c *model.Create) {
-	e, name := c.Entity, exported(c.Name)
+	e, n, name := c.Entity, c.Name, exported(c.Name)
 	path := strconv.Quote("/" + e.Plural)
 	who := "nil"
 	if c.NeedsSignIn() {
@@ -158,176 +262,234 @@ func (w *writer) create(c *model.Create) {
 	call := func(body map[string]string) string {
 		return fmt.Sprintf("a.call(%s, \"POST\", %s, %s)", who, path, literal(body))
 	}
+	key := func(parts ...any) string { return id(append([]any{"create", n}, parts...)...) }
 
-	// The happy path.
 	s := w.scene()
-	record, body, ok := w.arrange(s, c, -1)
-	if !ok {
-		w.skip("any case: its checks contradict each other")
+	if _, _, ok := w.arrange(s, c, -1); !ok {
+		for _, o := range w.need.all {
+			if strings.HasPrefix(o.id, "create/"+n+"/") {
+				w.cannot(o.id, "the checks contradict each other")
+			}
+		}
 		return
 	}
-	s.add("made := %s.expect(201)", call(body))
-	s.add("a.expectCount(1, %q, made.id())", count(e)+" WHERE id = $1")
-	for _, o := range c.Own {
-		s.add("a.expectCount(1, %q, made.id(), %s)",
-			count(e)+fmt.Sprintf(" WHERE id = $1 AND %s_id = $2", snake(o.Name)), s.ref(record.links[o.Name]))
+
+	// saved writes one request, then checks everything it stored.
+	saved := func(test, comment string, all bool) {
+		s := w.scene()
+		record, body, _ := w.arrange(s, c, -1)
+		proves := []string{key("works")}
+		var checks []string
+		add := func(line, proof string) {
+			checks = append(checks, line)
+			proves = append(proves, proof)
+		}
+		sent := map[string]bool{}
+		for _, f := range c.Fields {
+			send, stored := sample(f.Field)
+			switch {
+			case !f.Skippable || all:
+				body[createKey(f)] = send
+				sent[f.Name] = true
+				add(columnIs(e, "made.id()", f.Field, stored), key("saved", f.Name))
+				w.prove(name+"_"+test, unusedKey(w, e, f.Name)...)
+			case f.Default != nil:
+				add(defaultIs(e, f.Field), key("default", f.Name))
+				proves = append(proves, key("omitted", f.Name))
+			default:
+				add(empty(e, "made.id()", ident(f.Name)), key("omitted", f.Name))
+			}
+		}
+		// Fields the caller cannot send still get their default.
+		for _, f := range e.Fields {
+			if f.Default != nil && !slices.ContainsFunc(c.Fields, func(x model.Field) bool { return x.Name == f.Name }) {
+				add(defaultIs(e, f), key("default", f.Name))
+			}
+		}
+		for _, l := range c.References {
+			if !l.Skippable {
+				sent[l.Name] = true
+				add(linkIs(e, "made.id()", l.Name, s.ref(record.links[l.Name])), key("saved", l.Name))
+			} else if !all {
+				add(empty(e, "made.id()", snake(l.Name)+"_id"), key("omitted", l.Name))
+			} else {
+				to := s.new(l.Target)
+				record.links[l.Name] = to
+				if !s.keep(record) {
+					w.cannot(key("saved", l.Name), "no setup keeps the rules")
+					continue
+				}
+				body[sentKey(l)] = s.ref(to)
+				sent[l.Name] = true
+				add(linkIs(e, "made.id()", l.Name, s.ref(to)), key("saved", l.Name))
+			}
+			w.prove(name+"_"+test, unusedKey(w, e, l.Name)...)
+		}
+		for _, o := range c.Own {
+			sent[o.Name] = true
+			add(linkIs(e, "made.id()", o.Name, s.ref(record.links[o.Name])), key("own", o.Name))
+			w.prove(name+"_"+test, unusedKey(w, e, o.Name)...)
+		}
+		for _, b := range c.Back {
+			add(linkIs(w.m.SignIn, "me.id", b.Reference.Name, "made.id()"), key("back", b.Reference.Name))
+			w.prove(name+"_"+test, unusedKey(w, w.m.SignIn, b.Reference.Name)...)
+		}
+		if e.LogCreation {
+			for _, logged := range e.Log {
+				if sent[logged.Name] {
+					add(logRow(e, "made.id()", "created", logged.Name), key("log", logged.Name))
+				}
+			}
+		}
+		s.add("made := %s.expect(201)", call(body))
+		s.add("a.expectCount(1, %q, made.id())", count(e)+" WHERE id = $1")
+		s.body = append(s.body, checks...)
+		if c.Password != "" && e == w.m.SignIn {
+			s.add("a.call(nil, \"POST\", \"/login\", row{%q: %s, \"password\": password}).expect(204)",
+				lower(e.SignIn), body[signInKey(c)])
+			proves = append(proves, key("password-works"))
+		}
+		w.test(s, name+"_"+test, comment, who == "me", proves...)
 	}
-	for _, b := range c.Back {
-		s.add("a.expectCount(1, %q, me.id, made.id())",
-			count(w.m.SignIn)+fmt.Sprintf(" WHERE id = $1 AND %s_id = $2", snake(b.Reference.Name)))
+	saved("Works", "Everything sent is saved.", true)
+	if slices.ContainsFunc(c.Fields, func(f model.Field) bool { return f.Skippable }) ||
+		slices.ContainsFunc(c.References, func(l model.Link) bool { return l.Skippable }) {
+		saved("LeavingOut", "Whatever may be left out gets its default.", false)
 	}
-	if e.LogCreation {
-		s.add("a.expectCount(1, %q, made.id())",
-			fmt.Sprintf("SELECT count(DISTINCT action) FROM %s_logs WHERE %s_id = $1 AND action = 'created'", snake(e.Name), snake(e.Name)))
-	}
-	w.test(s, name+"_Works", "A good request saves the "+words(e.Name)+".", who == "me")
 
 	for i, check := range c.Checks {
 		s := w.scene()
 		_, body, ok := w.arrange(s, c, i)
 		if !ok {
-			w.skip("refusal by check %d: it cannot fail on its own", i+1)
+			w.cannot(key("check", i), "it cannot fail on its own")
 			continue
 		}
-		s.add("%s.%s", call(body), expected(check, true))
-		w.test(s, name+"_"+describe(check), "The check refuses, and nothing is saved.", who == "me")
-		w.countUnchanged(s, e)
+		s.add("%s.%s", call(body), w.refused(s, check, statusOf(check, true)))
+		w.countAll(s, e)
+		w.test(s, name+"_"+describe(check), "The check refuses, and nothing is saved.", who == "me", key("check", i))
 	}
 
 	if c.NeedsSignIn() {
 		s := w.scene()
 		_, body, _ := w.arrange(s, c, -1)
 		s.add("a.call(nil, \"POST\", %s, %s).expect(401)", path, literal(body))
-		w.test(s, name+"_SignedOut", "Signed out is refused.", false)
+		w.test(s, name+"_SignedOut", "Signed out is refused.", false, key("signed-out"))
 	}
 
-	// bad changes one key of a good request.
-	bad := func(test, comment, key, value, expect string) {
+	// bad changes one key of a good request. An empty value leaves it out.
+	bad := func(test, comment, sent, value, expect, proof string) {
 		s := w.scene()
 		_, body, _ := w.arrange(s, c, -1)
 		if value == "" {
-			delete(body, key)
+			delete(body, sent)
 		} else {
-			body[key] = value
+			body[sent] = value
 		}
 		s.add("%s.%s", call(body), expect)
-		w.test(s, name+"_"+test, comment, who == "me")
+		w.test(s, name+"_"+test, comment, who == "me", proof)
 	}
 	for _, f := range c.Fields {
-		key, kind := f.Key, exported(f.Name)
-		if key == "" {
-			key = lower(f.Name)
+		sent, kind := createKey(f), exported(f.Name)
+		if !f.Skippable && !f.Optional && f.Default == nil {
+			bad("Missing"+kind, "A required value is left out.", sent, "", "expect(400)", key("required", f.Name))
 		}
-		if !f.Skippable && f.Default == nil && !f.Optional {
-			bad("Missing"+kind, "A required value is left out.", key, "", "expect(400)")
-		}
-		if n := limit(f.AtMost); n > 0 {
-			bad(kind+"TooLong", "One character over the limit.", key, fmt.Sprintf(`strings.Repeat("x", %d)`, n+1), "expect(400)")
-		}
-		if f.Type == "enums" {
-			bad("Unknown"+kind, "Not one of the listed choices.", key, `"nonsense"`, "expect(400)")
-		}
-		if f.Type == "email" {
-			bad("Bad"+kind, "Not an email address.", key, `"nonsense"`, "expect(400)")
+		for _, rule := range fieldRules(f.Field) {
+			value, ok := badValue(f.Field, rule)
+			if !ok {
+				w.cannot(key(rule, f.Name), "no value breaks only this")
+				continue
+			}
+			bad(kind+exported(rule), "This value is refused.", sent, value, "expect(400)", key(rule, f.Name))
 		}
 		if f.Unique {
 			s := w.scene()
 			_, body, _ := w.arrange(s, c, -1)
-			s.add("a.new%s(row{%q: %s})", exported(e.Name), ident(f.Name), body[key])
+			send, stored := sample(f.Field)
+			body[sent] = send
+			s.add("a.new%s(row{%q: %s})", exported(e.Name), ident(f.Name), stored)
 			s.add("%s.expect(409)", call(body))
-			w.test(s, name+"_Taken"+kind, "The value is already used.", who == "me")
+			w.test(s, name+"_Taken"+kind, "The value is already used.", who == "me", key("unique", f.Name))
 		}
 	}
 	if c.Password != "" {
-		bad("ShortPassword", "The password is too short.", c.Password, `"short"`, "expect(400)")
+		bad("ShortPassword", "The password is too short.", c.Password, `"short"`, "expect(400)", key("short-password"))
 	}
-	for _, f := range c.Fields {
-		if limit(f.AtLeast) > 0 {
-			w.skip("the minimum length of %s", f.Name)
-		}
-	}
-	sentCheck := slices.ContainsFunc(c.Checks, func(x *model.Check) bool { return x.Sent != nil })
 	for _, l := range c.References {
-		if sentCheck {
-			w.skip("an unknown %s: a check reads the linked record first", l.Name)
-		} else {
-			bad("Unknown"+exported(l.Name), "The linked record does not exist.", sentKey(l), "999999", "expect(422)")
+		kind := exported(l.Name)
+		if !l.Skippable && !l.Optional {
+			bad("Missing"+kind, "A required link is left out.", sentKey(l), "", "expect(400)", key("required", l.Name))
 		}
+		if slices.ContainsFunc(c.Checks, func(x *model.Check) bool { return x.Sent != nil && x.Sent.Name == l.Name }) {
+			// The check reads the record first, so it refuses before "unknown".
+			bad("Unknown"+kind, "The linked record does not exist.", sentKey(l), "999999", "expect(409)", key("exists", l.Name))
+			continue
+		}
+		bad("Unknown"+kind, "The linked record does not exist.", sentKey(l), "999999", "expect(422)", key("exists", l.Name))
 	}
 	for _, rule := range e.Rules {
 		i := slices.IndexFunc(c.References, func(l model.Link) bool { return l.Name == rule.Link.Name })
 		if i < 0 {
-			continue // the caller cannot break it here
+			w.cannot(key("rule", rule.Name), "the caller does not send %s", rule.Link.Name)
+			continue
 		}
 		s := w.scene()
 		record, body, ok := w.arrange(s, c, -1)
-		if !ok {
-			w.skip("breaking %s: no setup works", rule.Name)
-			continue
-		}
-		if record.links[rule.Shared.Name] == nil {
+		if ok && record.links[rule.Shared.Name] == nil {
 			record.links[rule.Shared.Name] = s.new(rule.Shared.Target)
+			ok = !slices.ContainsFunc(c.References, func(l model.Link) bool { return l.Name == rule.Shared.Name })
+			if !ok {
+				body[sentKey(c.References[slices.IndexFunc(c.References, func(l model.Link) bool { return l.Name == rule.Shared.Name })])] = s.ref(record.links[rule.Shared.Name])
+				ok = true
+			}
 		}
 		other := s.new(rule.Link.Target)
-		if !set(other, rule.Theirs.Name, s.new(rule.Shared.Target)) {
-			w.skip("breaking %s: no setup works", rule.Name)
+		if !ok || !set(other, rule.Theirs.Name, s.new(rule.Shared.Target)) {
+			w.cannot(key("rule", rule.Name), "no setup breaks it")
 			continue
 		}
 		body[sentKey(c.References[i])] = s.ref(other)
-		s.add("%s.expect(409, %q)", call(body), rule.Message)
-		w.test(s, name+"_Breaks"+exported(rule.Link.Name)+"Rule", "The entity's rule refuses it.", who == "me")
+		s.add("%s.expect(409, %s)", call(body), exact(rule.Message))
+		w.test(s, name+"_Breaks"+exported(rule.Link.Name)+"Rule", "The entity's rule refuses it.", who == "me", key("rule", rule.Name))
 	}
 }
 
-// countUnchanged adds "nothing was saved" to the last test.
-func (w *writer) countUnchanged(s *scene, e *model.Entity) {
+func defaultIs(e *model.Entity, f parser.Field) string {
+	if f.Type == "datetime" { // "now"
+		return fmt.Sprintf("a.expectCount(1, \"SELECT count(*) FROM %s WHERE id = $1 AND %s > now() - interval '1 minute'\", made.id())",
+			ident(e.Plural), ident(f.Name))
+	}
+	return columnIs(e, "made.id()", f, strconv.Quote(*f.Default))
+}
+
+func signInKey(c *model.Create) string {
+	for _, f := range c.Fields {
+		if f.Name == c.Entity.SignIn {
+			return createKey(f)
+		}
+	}
+	return lower(c.Entity.SignIn)
+}
+
+// unusedKey is empty: a written name never has an "unused" obligation.
+func unusedKey(w *writer, e *model.Entity, name string) []string {
+	if key := id("unused", e.Name, name); w.need.known[key] {
+		return []string{key}
+	}
+	return nil
+}
+
+// countAll adds "nothing was saved" for an entity.
+func (w *writer) countAll(s *scene, e *model.Entity) {
 	n := 0
 	for _, o := range s.all {
 		if o.entity == e {
 			n++
 		}
 	}
-	last := len(w.cases) - 1
-	w.cases[last] = strings.TrimSuffix(w.cases[last], "\n}\n") +
-		fmt.Sprintf("\n\ta.expectCount(%d, %q)\n}\n", n, count(e))
+	s.add("a.expectCount(%d, %q)", n, count(e))
 }
 
-// change is one value an update test can send.
-type sent struct{ name, key, value, column string }
-
-// sendable finds something to send among the names, preferring checkable fields.
-func (w *writer) sendable(s *scene, record *obj, names []string) (sent, bool) {
-	e := record.entity
-	for _, logFirst := range []bool{true, false} {
-		for _, name := range names {
-			isLogged := slices.ContainsFunc(e.Log, func(l model.Logged) bool { return l.Name == name })
-			if f := field(e, name); f != nil && comparableField(*f) && (!logFirst || isLogged) {
-				return sent{name, lower(name), sample(*f), ident(name)}, true
-			}
-		}
-	}
-	for _, name := range names {
-		if f := field(e, name); f != nil && !f.Unique {
-			return sent{name, lower(name), sample(*f), ""}, true
-		}
-	}
-	for _, name := range names {
-		if r := reference(e, name); r != nil {
-			return sent{name, lower(name + "-id"), s.ref(s.new(r.Target)), ""}, true
-		}
-	}
-	return sent{}, false
-}
-
-// grantName names a grant after what its caller is.
-func grantName(g *model.Grant, i int) string {
-	for _, c := range g.Checks {
-		if c.Record != nil {
-			return exported(c.Record.Name)
-		}
-	}
-	return fmt.Sprintf("Grant%d", i+1)
-}
+// ---- update ----
 
 // updating sets up a record, passing grant "pass" and failing the others.
 // A pass of -1 fails them all. "alone" reports whether only that grant passes.
@@ -337,7 +499,7 @@ func (w *writer) updating(u *model.Update, pass int) (s *scene, record *obj, alo
 	if pass >= 0 {
 		for _, c := range u.Grants[pass].Checks {
 			if !s.meet(c, record, map[string]string{}, true) {
-				return nil, nil, false, false
+				return s, record, false, false
 			}
 		}
 	}
@@ -353,164 +515,323 @@ func (w *writer) updating(u *model.Update, pass int) (s *scene, record *obj, alo
 	return s, record, alone, s.keep(record)
 }
 
+// edit is one value to send, and how to check it was stored.
+type edit struct {
+	key, value string
+	check      string // a line for afterwards
+	to         *obj   // the new link, for a link
+}
+
+// changeOf prepares a new value for one field or link.
+func (w *writer) changeOf(s *scene, record *obj, name string) (edit, bool) {
+	e := record.entity
+	if f := field(e, name); f != nil {
+		send, stored := sample(*f)
+		return edit{key: lower(name), value: send, check: columnIs(e, s.ref(record), *f, stored)}, true
+	}
+	r := reference(e, name)
+	to := s.new(r.Target)
+	for _, rule := range e.Rules {
+		switch name {
+		case rule.Link.Name:
+			shared := record.links[rule.Shared.Name]
+			if shared == nil {
+				shared = s.new(rule.Shared.Target)
+				record.links[rule.Shared.Name] = shared
+			}
+			if !set(to, rule.Theirs.Name, shared) {
+				return edit{}, false
+			}
+		case rule.Shared.Name:
+			if record.links[rule.Link.Name] != nil || !rule.Link.Optional {
+				return edit{}, false // both would have to change
+			}
+		}
+	}
+	return edit{lower(name + "-id"), s.ref(to), linkIs(e, s.ref(record), name, s.ref(to)), to}, true
+}
+
 func (w *writer) update(u *model.Update) {
-	e, name := u.Entity, exported(u.Name)
-	var every []string
-	for _, f := range e.Fields {
-		every = append(every, f.Name)
-	}
-	for _, r := range e.References {
-		every = append(every, r.Name)
-	}
+	e, n, name := u.Entity, u.Name, exported(u.Name)
 	who := "nil"
 	if u.NeedsSignIn() {
 		who = "me"
 	}
+	key := func(parts ...any) string { return id(append([]any{"update", n}, parts...)...) }
 	patch := func(s *scene, record *obj, by string, body map[string]string) string {
 		return fmt.Sprintf("a.call(%s, \"PATCH\", fmt.Sprintf(\"/%s/%%d\", %s), %s)", by, e.Plural, s.ref(record), literal(body))
 	}
 
+	// holder maps each name to the first block that lists it and can be set up.
+	holder := map[string]int{}
 	for i, g := range u.Grants {
-		s, record, _, ok := w.updating(u, i)
-		if !ok {
-			w.skip("block %d: it cannot be set up", i+1)
-			continue
-		}
-		change, found := w.sendable(s, record, g.Names)
-		if !found || !s.keep(record) {
-			w.skip("block %d: nothing can be sent", i+1)
-			continue
-		}
-		s.add("%s.expect(200)", patch(s, record, who, map[string]string{change.key: change.value}))
-		if change.column != "" {
-			s.add("a.expectCount(1, %q, %s, %s)", count(e)+fmt.Sprintf(" WHERE id = $1 AND %s::text = $2", change.column),
-				s.ref(record), change.value)
-			if slices.ContainsFunc(e.Log, func(l model.Logged) bool { return l.Name == change.name }) {
-				s.add("a.expectCount(1, %q, %s)", logged(e, "changed"), s.ref(record))
+		kind := grantName(g, i)
+		for _, target := range g.Names {
+			s, record, _, ok := w.updating(u, i)
+			if !ok {
+				w.cannot(key(i, "may", target), "the block cannot be set up")
+				continue
 			}
-		}
-		w.test(s, name+"_"+grantName(g, i)+"CanChange", "Whoever passes this block may change what it lists.", who == "me")
-		if len(e.Log) > 0 && (change.column == "" || !slices.ContainsFunc(e.Log, func(l model.Logged) bool { return l.Name == change.name })) {
-			w.skip("the history row for block %d", i+1)
+			// Enough to test refusals, even if no good change exists.
+			if _, seen := holder[target]; !seen {
+				holder[target] = i
+			}
+			for _, rule := range e.Rules {
+				needed := slices.ContainsFunc(g.Checks, func(c *model.Check) bool {
+					return c.Record != nil && c.Record.Name == rule.Link.Name
+				})
+				if target == rule.Shared.Name && rule.Link.Optional && !needed {
+					delete(record.links, rule.Link.Name)
+				}
+			}
+			c, ok := w.changeOf(s, record, target)
+			if !ok || !s.keep(record) {
+				w.cannot(key(i, "may", target), "changing it alone would break a rule")
+				continue
+			}
+			s.add("%s.expect(200)", patch(s, record, who, map[string]string{c.key: c.value}))
+			s.body = append(s.body, c.check)
+			proves := append([]string{key(i, "may", target)}, unusedKey(w, e, target)...)
+			if isLogged(e, target) {
+				s.add("%s", logRow(e, s.ref(record), "changed", target))
+				proves = append(proves, id("log", e.Name, target))
+			}
+			w.test(s, name+"_"+kind+"Changes"+exported(target), "Whoever passes this block may change it.", who == "me", proves...)
 		}
 
-		// The same person may not change anything outside the list.
-		s, record, alone, ok := w.updating(u, i)
 		var outside []string
-		for _, n := range every {
-			if !slices.Contains(g.Names, n) {
-				outside = append(outside, n)
+		for _, x := range everyName(e) {
+			if !slices.Contains(g.Names, x) {
+				outside = append(outside, x)
 			}
 		}
-		if len(outside) == 0 {
-			continue // the block lists everything
-		}
-		if !ok || !alone || len(g.Checks) == 0 {
-			w.skip("what block %d may not change: it cannot be the only block that passes", i+1)
-			continue
-		}
-		if change, found := w.sendable(s, record, outside); found {
-			s.add("%s.expect(403)", patch(s, record, who, map[string]string{change.key: change.value}))
-			w.test(s, name+"_"+grantName(g, i)+"Limited", "The block does not list this value.", who == "me")
-		} else {
-			w.skip("what block %d may not change: nothing can be sent", i+1)
+		if len(outside) > 0 && len(g.Checks) > 0 {
+			s, record, alone, ok := w.updating(u, i)
+			c, found, status := edit{}, false, "403"
+			// Prefer a name another block takes. Others are unknown keys.
+			slices.SortStableFunc(outside, func(a, b string) int {
+				switch {
+				case u.Sends(a) == u.Sends(b):
+					return 0
+				case u.Sends(a):
+					return -1
+				}
+				return 1
+			})
+			for _, x := range outside {
+				if ok && alone && !found {
+					if c, found = w.changeOf(s, record, x); found && !u.Sends(x) {
+						status = "400"
+					}
+				}
+			}
+			switch {
+			case !ok || !alone:
+				w.cannot(key(i, "limited"), "it cannot be the only block that passes")
+				w.cannot(key(i, "check", 0), "no caller can be shown it")
+			case !found:
+				w.cannot(key(i, "limited"), "nothing outside the list can be sent")
+			case status == "400":
+				s.add("%s.expect(400)", patch(s, record, who, map[string]string{c.key: c.value}))
+				w.test(s, name+"_"+kind+"Limited", "No block takes this value.", who == "me", key(i, "limited"))
+				w.cannot(key(i, "check", 0), "no other block takes a value it lacks")
+			default:
+				s.add("%s.%s", patch(s, record, who, map[string]string{c.key: c.value}), w.refused(s, g.Checks[0], "403"))
+				for _, x := range outside[1:] {
+					if !u.Sends(x) {
+						continue
+					}
+					if more, ok := w.changeOf(s, record, x); ok && more.key != c.key {
+						s.add("%s.%s", patch(s, record, who, map[string]string{more.key: more.value}), w.refused(s, g.Checks[0], "403"))
+					}
+				}
+				w.test(s, name+"_"+kind+"Limited", "The block does not list this value.", who == "me",
+					key(i, "limited"), key(i, "check", 0))
+			}
 		}
 	}
 
-	if len(u.Grants) > 0 && len(u.Grants[0].Checks) > 0 {
+	// A stranger is told what the first block says.
+	for j, check := range u.Grants[0].Checks {
 		s, record, alone, ok := w.updating(u, -1)
-		if !ok || !alone {
-			w.skip("a caller who passes no block: it cannot be set up")
-		} else {
-			if change, found := w.sendable(s, record, u.Grants[0].Names); found {
-				s.add("%s.%s", patch(s, record, who, map[string]string{change.key: change.value}),
-					expected(u.Grants[0].Checks[0], false))
-				w.test(s, name+"_Stranger", "Someone who passes no block is refused.", who == "me")
-			} else {
-				w.skip("a caller who passes no block: nothing can be sent")
+		if j > 0 {
+			// Pass every other check of the first block.
+			s = w.scene()
+			record = s.new(e.Name)
+			ok, alone = true, true
+			for k, c := range u.Grants[0].Checks {
+				ok = ok && s.meet(c, record, map[string]string{}, k != j)
 			}
+			for _, g := range u.Grants[1:] {
+				alone = alone && len(g.Checks) > 0 && s.meet(g.Checks[0], record, map[string]string{}, false)
+			}
+			ok = ok && s.keep(record)
+		}
+		c, found := edit{}, false
+		for _, x := range u.Grants[0].Names {
+			if ok && alone && !found {
+				c, found = w.changeOf(s, record, x)
+			}
+		}
+		if !found {
+			w.cannot(key(0, "check", j), "no caller can fail only this")
+			continue
+		}
+		s.add("%s.%s", patch(s, record, who, map[string]string{c.key: c.value}), w.refused(s, check, statusOf(check, false)))
+		w.test(s, name+"_Stranger", "Someone who passes no block is refused.", who == "me", key(0, "check", j))
+	}
+	for i, g := range u.Grants {
+		for j := range g.Checks {
+			w.cannot(key(i, "check", j), "callers only see the first block's messages")
 		}
 	}
 
-	for _, g := range u.Grants {
-		for _, n := range g.Names {
-			f := field(e, n)
-			if f != nil && limit(f.AtLeast) > 0 {
-				w.skip("the minimum length of %s", n)
-			}
-			if !slices.Contains(u.Grants[0].Names, n) {
-				w.skip("bad values for %s, which the first block does not list", n)
-			}
-		}
-	}
-
-	s, record, _, ok := w.updating(u, 0)
-	if !ok {
-		w.skip("signed out, missing record and bad values: block 1 cannot be set up")
-		return
-	}
 	if u.NeedsSignIn() {
-		s.add("%s.expect(401)", patch(s, record, "nil", nil))
-		w.test(s, name+"_SignedOut", "Signed out is refused.", false)
+		s, record, _, ok := w.updating(u, 0)
+		if ok {
+			s.add("%s.expect(401)", patch(s, record, "nil", nil))
+			w.test(s, name+"_SignedOut", "Signed out is refused.", false, key("signed-out"))
+		}
 	}
-	s, _, _, _ = w.updating(u, 0)
-	s.add("a.call(%s, \"PATCH\", \"/%s/999999\", nil).expect(404)", who, e.Plural)
-	w.test(s, name+"_Missing", "There is no such record.", who == "me")
+	if s, _, _, ok := w.updating(u, 0); ok {
+		s.add("a.call(%s, \"PATCH\", \"/%s/999999\", nil).expect(404)", who, e.Plural)
+		w.test(s, name+"_Missing", "There is no such record.", who == "me", key("missing"))
+	}
 
-	// bad sends one broken value, as whoever passes the first block.
-	bad := func(test, comment, key, value, expect string) {
-		s, record, _, _ := w.updating(u, 0)
-		s.add("%s.%s", patch(s, record, who, map[string]string{key: value}), expect)
-		w.test(s, name+"_"+test, comment, who == "me")
-	}
-	for _, n := range u.Grants[0].Names {
-		f := field(e, n)
-		if f == nil {
+	for _, target := range everyName(e) {
+		i, ok := holder[target]
+		if !ok {
 			continue
 		}
-		if !f.Optional {
-			bad("Empty"+exported(n), "A required value cannot be emptied.", lower(n), "nil", "expect(400)")
+		// send tries one value as whoever may change this name.
+		send := func(test, comment, sent, value, expect, proof string, prepare func(*scene, *obj), after func(*scene, *obj)) {
+			s, record, _, _ := w.updating(u, i)
+			if prepare != nil {
+				prepare(s, record)
+				s.keep(record) // what was added must obey the rules too
+			}
+			s.add("%s.%s", patch(s, record, who, map[string]string{sent: value}), expect)
+			if after != nil {
+				after(s, record)
+			}
+			w.test(s, name+"_"+test, comment, who == "me", proof)
 		}
-		if max := limit(f.AtMost); max > 0 {
-			bad(exported(n)+"TooLong", "One character over the limit.", lower(n), fmt.Sprintf(`strings.Repeat("x", %d)`, max+1), "expect(400)")
-		}
-		if f.Type == "enums" {
-			bad("Unknown"+exported(n), "Not one of the listed choices.", lower(n), `"nonsense"`, "expect(400)")
-		}
-	}
-	for _, rule := range e.Rules {
-		if !slices.Contains(u.Grants[0].Names, rule.Link.Name) {
-			if u.Sends(rule.Link.Name) {
-				w.skip("breaking %s: the first block cannot send %s", rule.Name, rule.Link.Name)
+		kind := exported(target)
+		if f := field(e, target); f != nil {
+			switch {
+			case !f.Optional:
+				send("Empty"+kind, "A required value cannot be emptied.", lower(target), "nil", "expect(400)", key("required", target), nil, nil)
+			default:
+				send("Clears"+kind, "An optional value can be emptied.", lower(target), "nil", "expect(200)", key("clear", target),
+					func(s *scene, record *obj) { _, record.fields[ident(target)] = sample(*f) },
+					func(s *scene, record *obj) { s.add("%s", empty(e, s.ref(record), ident(target))) })
+			}
+			for _, rule := range fieldRules(*f) {
+				value, ok := badValue(*f, rule)
+				if !ok {
+					w.cannot(key(rule, target), "no value breaks only this")
+					continue
+				}
+				send(kind+exported(rule), "This value is refused.", lower(target), value, "expect(400)", key(rule, target), nil, nil)
+			}
+			if f.Unique {
+				_, stored := sample(*f)
+				value, _ := sample(*f)
+				send("Taken"+kind, "The value is already used.", lower(target), value, "expect(409)", key("unique", target),
+					func(s *scene, record *obj) {
+						other := s.new(e.Name)
+						other.fields[ident(target)] = stored
+						s.keep(other)
+					}, nil)
 			}
 			continue
 		}
-		s, record, _, _ := w.updating(u, 0)
+		r := reference(e, target)
+		sent := lower(target + "-id")
+		// Asking about an unknown record may fail a check or a rule first.
+		send("Unknown"+kind, "The linked record does not exist.", sent, "999999", "expect(422)", key("exists", target), nil, nil)
+		if !r.Optional {
+			send("Empty"+kind, "A required link cannot be emptied.", sent, "nil", "expect(400)", key("required", target), nil, nil)
+			continue
+		}
+		send("Clears"+kind, "An optional link can be emptied.", sent, "nil", "expect(200)", key("clear", target),
+			func(s *scene, record *obj) {
+				if record.links[target] == nil {
+					delete(record.links, target)
+					if change, ok := w.changeOf(s, record, target); ok {
+						record.links[target] = change.to
+					}
+				}
+			},
+			func(s *scene, record *obj) { s.add("%s", empty(e, s.ref(record), snake(target)+"_id")) })
+	}
+
+	for _, rule := range e.Rules {
+		proof := key("rule", rule.Name)
+		if !w.need.known[proof] {
+			continue
+		}
+		i, ok := holder[rule.Link.Name]
+		target := rule.Link.Name
+		if !ok {
+			i, ok = holder[rule.Shared.Name]
+			target = rule.Shared.Name
+		}
+		if !ok {
+			w.cannot(proof, "no block can send either side alone")
+			continue
+		}
+		s, record, _, _ := w.updating(u, i)
 		if record.links[rule.Shared.Name] == nil {
 			record.links[rule.Shared.Name] = s.new(rule.Shared.Target)
 		}
-		other := s.new(rule.Link.Target)
-		if !set(other, rule.Theirs.Name, s.new(rule.Shared.Target)) {
-			w.skip("breaking %s: no setup works", rule.Name)
+		var other *obj
+		if target == rule.Link.Name {
+			other = s.new(rule.Link.Target)
+			ok = set(other, rule.Theirs.Name, s.new(rule.Shared.Target))
+		} else {
+			// Move the record away from what its link shares.
+			if record.links[rule.Link.Name] == nil {
+				to := s.new(rule.Link.Target)
+				record.links[rule.Link.Name] = to
+				ok = set(to, rule.Theirs.Name, record.links[rule.Shared.Name])
+			}
+			other = s.new(rule.Shared.Target)
+		}
+		if !ok || !s.keep(record) {
+			w.cannot(proof, "no setup breaks it")
 			continue
 		}
-		s.add("%s.expect(409, %q)", patch(s, record, who, map[string]string{lower(rule.Link.Name + "-id"): s.ref(other)}), rule.Message)
-		w.test(s, name+"_Breaks"+exported(rule.Link.Name)+"Rule", "The entity's rule refuses it.", who == "me")
+		s.add("%s.expect(409, %s)", patch(s, record, who, map[string]string{lower(target + "-id"): s.ref(other)}), exact(rule.Message))
+		w.test(s, name+"_Breaks"+exported(rule.Link.Name)+"Rule", "The entity's rule refuses it.", who == "me", proof)
 	}
 }
 
+// grantName names a grant after what its caller is.
+func grantName(g *model.Grant, i int) string {
+	for _, c := range g.Checks {
+		if c.Record != nil {
+			return exported(c.Record.Name)
+		}
+	}
+	return fmt.Sprintf("Block%d", i+1)
+}
+
+// ---- delete ----
+
 func (w *writer) remove(d *model.Delete) {
-	e, name := d.Entity, exported(d.Name)
+	e, n, name := d.Entity, d.Name, exported(d.Name)
 	who := "nil"
 	if d.NeedsSignIn() {
 		who = "me"
 	}
+	key := func(parts ...any) string { return id(append([]any{"delete", n}, parts...)...) }
 	arrange := func(fail int) (*scene, *obj, bool) {
 		s := w.scene()
 		record := s.new(e.Name)
 		for i, c := range d.Checks {
 			if !s.meet(c, record, map[string]string{}, i != fail) {
-				return nil, nil, false
+				return s, record, false
 			}
 		}
 		return s, record, s.keep(record)
@@ -522,63 +843,101 @@ func (w *writer) remove(d *model.Delete) {
 
 	s, record, ok := arrange(-1)
 	if !ok {
-		w.skip("any case: its checks contradict each other")
+		for _, o := range w.need.all {
+			if strings.HasPrefix(o.id, "delete/"+n+"/") {
+				w.cannot(o.id, "the checks contradict each other")
+			}
+		}
 		return
 	}
 	s.add("%s.expect(204)", remove(s, record, who))
 	s.add("a.expectCount(0, %q, %s)", there, s.ref(record))
+	proves := []string{key("works")}
 	if e.LogDeletion {
-		s.add("a.expectCount(1, %q, %s)", logged(e, "deleted"), s.ref(record))
+		s.add("a.expectCount(1, \"SELECT count(*) FROM %s_logs WHERE %s_id = $1 AND action = 'deleted'\", %s)",
+			snake(e.Name), snake(e.Name), s.ref(record))
+		proves = append(proves, key("log"))
 	}
-	w.test(s, name+"_Works", "An allowed caller deletes the "+words(e.Name)+".", who == "me")
+	w.test(s, name+"_Works", "An allowed caller deletes the "+words(e.Name)+".", who == "me", proves...)
 
 	for i, c := range d.Checks {
 		s, record, ok := arrange(i)
 		if !ok {
-			w.skip("refusal by check %d: it cannot fail on its own", i+1)
+			w.cannot(key("check", i), "it cannot fail on its own")
 			continue
 		}
-		s.add("%s.%s", remove(s, record, who), expected(c, false))
+		s.add("%s.%s", remove(s, record, who), w.refused(s, c, statusOf(c, false)))
 		s.add("a.expectCount(1, %q, %s)", there, s.ref(record))
-		w.test(s, name+"_"+describe(c), "The check refuses, and the record stays.", who == "me")
+		w.test(s, name+"_"+describe(c), "The check refuses, and the record stays.", who == "me", key("check", i))
 	}
 	if d.NeedsSignIn() {
 		s, record, _ := arrange(-1)
 		s.add("%s.expect(401)", remove(s, record, "nil"))
-		w.test(s, name+"_SignedOut", "Signed out is refused.", false)
+		w.test(s, name+"_SignedOut", "Signed out is refused.", false, key("signed-out"))
 	}
 	s, _, _ = arrange(-1)
 	s.add("a.call(%s, \"DELETE\", \"/%s/999999\", nil).expect(404)", who, e.Plural)
-	w.test(s, name+"_Missing", "There is no such record.", who == "me")
+	w.test(s, name+"_Missing", "There is no such record.", who == "me", key("missing"))
 
-	for _, child := range w.m.Entities {
-		for _, r := range child.References {
-			if r.Target != e.Name {
-				continue
+	// below tests what points at a record the delete removes.
+	// The chain leads down to that record from the one deleted.
+	var below func(chain []model.Reference, seen []string)
+	below = func(chain []model.Reference, seen []string) {
+		gone := seen[len(seen)-1]
+		for _, child := range w.m.Entities {
+			for _, r := range child.References {
+				if r.Target != gone {
+					continue
+				}
+				proof := key("child", child.Name, r.Name)
+				s, record, _ := arrange(-1)
+				// Build the records between, each removed by the one above.
+				parent, fits := record, true
+				for i, link := range chain {
+					next := s.new(seen[i+1])
+					next.links[link.Name] = parent
+					fits = fits && s.keep(next)
+					parent = next
+				}
+				other := s.new(child.Name)
+				other.links[r.Name] = parent
+				if !fits || !s.keep(other) {
+					w.cannot(proof, "no setup keeps the rules")
+					continue
+				}
+				there := count(child) + " WHERE id = $1"
+				kind := exported(child.Name) + exported(r.Name)
+				switch r.OnDelete {
+				case "block":
+					s.add("%s.expect(409)", remove(s, record, who))
+					w.test(s, name+"_StillHas"+kind, "Another record still needs it.", who == "me", proof)
+				case "delete":
+					s.add("%s.expect(204)", remove(s, record, who))
+					s.add("a.expectCount(0, %q, %s)", there, s.ref(other))
+					w.test(s, name+"_Removes"+kind, "What points at it goes too.", who == "me", proof)
+					if !slices.Contains(seen, child.Name) {
+						below(append(slices.Clone(chain), r), append(slices.Clone(seen), child.Name))
+					}
+				default:
+					s.add("%s.expect(204)", remove(s, record, who))
+					s.add("%s", empty(child, s.ref(other), snake(r.Name)+"_id"))
+					w.test(s, name+"_Empties"+kind, "What points at it is emptied.", who == "me", proof)
+				}
 			}
-			if r.OnDelete != "block" {
-				w.skip("what deleting does to entity.%s.%s", child.Name, r.Name)
-				continue
-			}
-			s, record, _ := arrange(-1)
-			other := s.new(child.Name)
-			other.links[r.Name] = record
-			if !s.keep(other) {
-				w.skip("deleting while entity.%s still needs it: no setup works", child.Name)
-				continue
-			}
-			s.add("%s.expect(409)", remove(s, record, who))
-			w.test(s, name+"_StillHas"+exported(child.Name), "Another record still needs it.", who == "me")
 		}
 	}
+	below(nil, []string{e.Name})
 }
 
+// ---- list ----
+
 func (w *writer) list(l *model.List) {
-	e, name := l.Entity, exported(l.Name)
+	e, n, name := l.Entity, l.Name, exported(l.Name)
 	path := "/" + e.Plural
+	key := func(part string) string { return id("list", n, part) }
 
 	// mine arranges n records that the caller should see.
-	mine := func(n int) (*scene, []*obj, *obj) {
+	mine := func(n int) (*scene, []*obj) {
 		s := w.scene()
 		owner := s.me
 		if l.Through != nil {
@@ -592,7 +951,7 @@ func (w *writer) list(l *model.List) {
 			s.keep(r)
 			records = append(records, r)
 		}
-		return s, records, owner
+		return s, records
 	}
 	// With a shared owner, the caller can be one of the records listed.
 	self := 0
@@ -602,7 +961,7 @@ func (w *writer) list(l *model.List) {
 
 	w.ordered(l, mine, self)
 
-	s, records, _ := mine(2)
+	s, records := mine(2)
 	stranger := s.new(e.Name)
 	if stranger.links[l.Owner.Name] = s.new(l.Owner.Target); l.Owner.Target == w.m.SignIn.Name {
 		s.keep(stranger)
@@ -610,44 +969,63 @@ func (w *writer) list(l *model.List) {
 	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", path)
 	s.add("if len(got) != %d || !slices.Contains(got, %s) || !slices.Contains(got, %s) || slices.Contains(got, %s) {\n\t\tt.Errorf(\"listed %%v\", got)\n\t}",
 		2+self, s.ref(records[0]), s.ref(records[1]), s.ref(stranger))
-	w.test(s, name+"_OnlyMine", "The list holds the caller's records and no others.", true)
+	w.test(s, name+"_OnlyMine", "The list holds the caller's records and no others.", true, key("mine"))
 
-	s, _, _ = mine(1)
+	s, _ = mine(1)
 	s.add("a.call(nil, \"GET\", %q, nil).expect(401)", path)
-	w.test(s, name+"_SignedOut", "Signed out is refused.", false)
+	w.test(s, name+"_SignedOut", "Signed out is refused.", false, key("signed-out"))
 
-	s, _, _ = mine(0)
+	s, _ = mine(0)
+	s.add("a.call(me, \"GET\", %q, nil).expect(200)", fmt.Sprintf("%s?pageSize=%d", path, l.Max))
 	s.add("a.call(me, \"GET\", %q, nil).expect(400)", fmt.Sprintf("%s?pageSize=%d", path, l.Max+1))
-	w.test(s, name+"_PageTooBig", "More than the most allowed.", true)
+	w.test(s, name+"_PageTooBig", "More than the most allowed.", true, key("most"))
+
+	s, _ = mine(l.Default + 1 - self)
+	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", path)
+	s.add("if len(got) != %d {\n\t\tt.Errorf(\"a page held %%d\", len(got))\n\t}", l.Default)
+	w.test(s, name+"_DefaultPage", "Without a size, the usual number comes back.", true, key("default"))
 
 	if l.Cursor {
-		s, _, _ = mine(3)
+		if l.Max < 2 {
+			w.cannot(key("cursor"), "pages of one are not tried yet")
+			return
+		}
+		s, _ = mine(3)
 		s.add("first := a.call(me, \"GET\", %q, nil).expect(200)", path+"?pageSize=2")
 		s.add("cursor, _ := first.body[\"nextCursor\"].(string)")
 		s.add("rest := a.call(me, \"GET\", %q+cursor, nil).expect(200)", path+"?pageSize=2&cursor=")
 		s.add("seen := append(first.ids(), rest.ids()...)")
 		s.add("slices.Sort(seen)")
-		s.add("if len(first.ids()) != 2 || len(seen) != %d || len(slices.Compact(seen)) != %d || rest.body[\"nextCursor\"] != nil {\n\t\tt.Errorf(\"pages held %%v\", seen)\n\t}",
-			3+self, 3+self)
-		w.test(s, name+"_Pages", "Two pages hold everything once.", true)
+		s.add("if len(first.ids()) != 2 || len(seen) != %d || len(slices.Compact(seen)) != %d {\n\t\tt.Errorf(\"pages held %%v\", seen)\n\t}",
+			min(3+self, 4), min(3+self, 4))
+		w.test(s, name+"_Pages", "Two pages hold everything once.", true, key("cursor"))
 	}
 }
 
 // ordered checks that a list comes back in the order its file states.
-func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj, *obj), self int) {
-	s, records, _ := mine(3)
+func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj), self int) {
+	proof := id("list", l.Name, "order")
+	if l.Max < 3+self {
+		w.cannot(proof, "the page is too small to show an order")
+		return
+	}
+	s, records := mine(3)
 	// The records go in as middle, lowest, highest.
 	if f := l.OrderBy; f != nil {
 		for i, rank := range []int{2, 1, 3} {
 			value, ok := ranked(*f, rank)
 			if !ok {
-				w.skip("the order of the results: %s values cannot be ranked yet", f.Type)
+				w.cannot(proof, "%s values cannot be ranked", f.Type)
 				return
 			}
 			records[i].fields[ident(f.Name)] = value
 		}
 		if self == 1 {
-			value, _ := ranked(*f, 4)
+			value, ok := ranked(*f, 4)
+			if !ok {
+				w.cannot(proof, "too few %s values to rank", f.Type)
+				return
+			}
 			s.me.fields[ident(f.Name)] = value
 		}
 	}
@@ -656,6 +1034,7 @@ func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj, *obj), s
 		lowest = []*obj{records[1], records[0], records[2]}
 	}
 	if self == 1 {
+		// The caller is made last, so has the highest ID.
 		lowest = append(lowest, s.me)
 	}
 	if l.Descending {
@@ -667,10 +1046,10 @@ func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj, *obj), s
 	}
 	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", "/"+l.Entity.Plural)
 	s.add("if want := []int64{%s}; !slices.Equal(got, want) {\n\t\tt.Errorf(\"listed %%v, want %%v\", got, want)\n\t}", strings.Join(want, ", "))
-	w.test(s, exported(l.Name)+"_InOrder", "The list is sorted as the file says.", true)
+	w.test(s, exported(l.Name)+"_InOrder", "The list is sorted as the file says.", true, proof)
 }
 
-// ranked is a value that sorts by its rank.
+// ranked is a value that sorts by its rank, from 1.
 func ranked(f parser.Field, rank int) (string, bool) {
 	letter := string(rune('a' + rank))
 	switch f.Type {
@@ -684,294 +1063,41 @@ func ranked(f parser.Field, rank int) (string, bool) {
 		return fmt.Sprintf("someTime().AddDate(0, 0, %d)", rank), true
 	case "time":
 		return fmt.Sprintf("%d*anHour", rank), true
+	case "enums":
+		sorted := slices.Clone(f.Values)
+		slices.Sort(sorted)
+		if rank > len(sorted) {
+			return "", false
+		}
+		return strconv.Quote(sorted[rank-1]), true
 	}
 	return "", false
 }
 
-// plain is a database value and the text a "when" file writes for it.
-func plain(f parser.Field, of string) (stored, written string) {
-	switch f.Type {
-	case "email":
-		text := strconv.Quote("of-" + of + "@example.com")
-		return text, text
-	case "number":
-		return "5", `"5"`
-	case "enums":
-		text := strconv.Quote(f.Values[0])
-		return text, text
-	}
-	text := fmt.Sprintf("fit(%q, %d, %d)", f.Name+" of "+of, limit(f.AtLeast), limit(f.AtMost))
-	return text, text
-}
+// ---- sign-in ----
 
-// written works out what a "when" file puts in one field of the new record.
-// "sent" holds the text of values that came in the request.
-func (s *scene) written(v model.Value, record, value *obj, watched string, sent map[string]string) (string, bool) {
-	parts := v.Parts
-	if v.From != nil {
-		parts = []model.Text{{Source: v.From}}
-	}
-	var pieces []string
-	for _, part := range parts {
-		src := part.Source
-		if src == nil {
-			pieces = append(pieces, strconv.Quote(part.Plain))
-			continue
-		}
-		if src.IsLink() {
-			return "", false
-		}
-		of := record
-		if src.Through {
-			if of = record.links[src.Link.Name]; src.Link.Name == watched {
-				of = value
-			}
-		}
-		if of == nil {
-			return "", false
-		}
-		if text, ok := sent[src.Field.Name]; ok && !src.Through {
-			pieces = append(pieces, text)
-			continue
-		}
-		stored, text := plain(*src.Field, of.name)
-		of.fields[ident(src.Field.Name)] = stored
-		pieces = append(pieces, text)
-	}
-	return strings.Join(pieces, " + "), len(pieces) > 0
-}
-
-// happened checks that the new record exists, with the links and text expected.
-func (w *writer) happened(s *scene, r *model.Reaction, record, value *obj, sent map[string]string) {
-	var where, args []string
-	match := func(column, expression string) {
-		args = append(args, expression)
-		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
-	}
-	watched := r.Watch.Link.Name
-	for _, v := range r.Values {
-		if v.Link != nil && v.From != nil && v.From.IsLink() {
-			from := record.links[v.From.Link.Name]
-			if v.From.Link.Name == watched {
-				from = value
-			}
-			if from != nil {
-				match(snake(v.Link.Name)+"_id", s.ref(from))
-				continue
-			}
-		}
-		if v.Field != nil {
-			if text, ok := s.written(v, record, value, watched, sent); ok {
-				match(ident(v.Field.Name), text)
-				continue
-			}
-		}
-		name := ""
-		if v.Field != nil {
-			name = v.Field.Name
-		} else {
-			name = v.Link.Name
-		}
-		w.skip("what is written to the new %s's %s", words(r.Create.Name), name)
-	}
-	query := count(r.Create)
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
-	}
-	s.add("a.expectCount(1, %s)", strings.Join(append([]string{strconv.Quote(query)}, args...), ", "))
-}
-
-// onCreate tests a "when" file through the request that creates the record.
-// It reports false when no create request sends the watched link.
-func (w *writer) onCreate(r *model.Reaction) bool {
-	watched, name := r.Watch.Link.Name, exported(r.Name)
-	sends := func(l model.Link) bool { return l.Name == watched }
-	i := slices.IndexFunc(w.m.Creates, func(c *model.Create) bool {
-		return c.Entity == r.On && slices.ContainsFunc(c.References, sends)
-	})
-	if i < 0 {
-		return false
-	}
-	c := w.m.Creates[i]
-	link := c.References[slices.IndexFunc(c.References, sends)]
-	who := "nil"
-	if c.NeedsSignIn() {
-		who = "me"
-	}
-
-	// run writes one case. The check at "broken" fails, or none if -1.
-	run := func(broken int) bool {
-		s := w.scene()
-		record, body, ok := w.arrange(s, c, -1)
-		if !ok {
-			return false
-		}
-		var value *obj
-		for j, compare := range r.Compares {
-			other := compare.Left.Link.Name
-			if other == watched {
-				other = compare.Right.Link.Name
-			}
-			if record.links[other] == nil {
-				return false // the request does not decide it
-			}
-			if compare.Not == (j == broken) {
-				value = record.links[other]
-			}
-		}
-		if value == nil {
-			value = s.new(link.Target)
-		}
-		record.links[watched] = value
-		if !s.keep(record) {
-			return false
-		}
-		body[sentKey(link)] = s.ref(value)
-		sent := map[string]string{}
-		for _, f := range c.Fields {
-			key := f.Key
-			if key == "" {
-				key = lower(f.Name)
-			}
-			if expression, ok := body[key]; ok {
-				if f.Type == "number" {
-					expression = strconv.Quote(expression)
-				}
-				sent[f.Name] = expression
-			}
-		}
-		s.add("a.call(%s, \"POST\", \"/%s\", %s).expect(201)", who, r.On.Plural, literal(body))
-		if broken < 0 {
-			w.happened(s, r, record, value, sent)
-			w.test(s, name+"_HappensOnCreate", "Creating with the value creates the "+words(r.Create.Name)+".", who == "me")
-		} else {
-			s.add("a.expectCount(0, %q)", count(r.Create))
-			w.test(s, name+"_DoesNothingOnCreate", "The check fails, so nothing is created.", who == "me")
-		}
-		return true
-	}
-	if !run(-1) {
-		w.skip("setting %s while creating the %s: no setup works", watched, words(r.On.Name))
-		return true
-	}
-	for j := range r.Compares {
-		if !run(j) {
-			w.skip("doing nothing on create when check %d fails: no setup works", j+1)
-		}
-	}
-	return true
-}
-
-func (w *writer) reaction(r *model.Reaction) {
-	name, target := exported(r.Name), r.Create
-	for _, other := range w.m.Reactions {
-		if other != r && other.Create == target {
-			w.skip("any case: another \"when\" file also creates entity.%s", target.Name)
-			return
-		}
-	}
-	if !r.Watch.IsLink() {
-		w.skip("any case: only watching a link is tested so far")
+func (w *writer) session() {
+	e := w.m.SignIn
+	if e == nil {
 		return
 	}
-	watched := r.Watch.Link.Name
-	for _, c := range r.Compares {
-		if !c.Left.IsLink() || !c.Right.IsLink() {
-			w.skip("any case: only comparing links is tested so far")
-			return
-		}
+	s := w.scene()
+	who := `"known@example.com"`
+	if f := field(e, e.SignIn); f.Type != "email" {
+		who = fmt.Sprintf("fit(%q, %d, %d)", "known", limit(f.AtLeast), limit(f.AtMost))
 	}
-	created := w.onCreate(r)
-	i := slices.IndexFunc(w.m.Updates, func(u *model.Update) bool { return u.Entity == r.On && u.Sends(watched) })
-	if i < 0 {
-		if !created {
-			w.skip("any case: no scenario sends %s", watched)
-		}
-		return
-	}
-	u := w.m.Updates[i]
-	g := slices.IndexFunc(u.Grants, func(g *model.Grant) bool { return slices.Contains(g.Names, watched) })
-	who := "nil"
-	if u.NeedsSignIn() {
-		who = "me"
-	}
+	s.me.fields[ident(e.SignIn)] = who
+	s.add("a.call(nil, \"POST\", \"/login\", row{%q: %s, \"password\": \"not-the-password\"}).expect(401)", lower(e.SignIn), who)
+	w.test(s, "SignIn_WrongPassword", "A wrong password is refused.", false, "signin/wrong-password")
 
-	// arrange picks the new value so every comparison holds, or the one at "break" does not.
-	arrange := func(broken int) (*scene, *obj, *obj, bool) {
-		s, record, _, ok := w.updating(u, g)
-		if !ok {
-			return nil, nil, nil, false
-		}
-		var value *obj
-		for j, c := range r.Compares {
-			other := c.Left.Link.Name
-			if other == watched {
-				other = c.Right.Link.Name
-			}
-			if c.Left.Link.Name != watched && c.Right.Link.Name != watched {
-				return nil, nil, nil, false
-			}
-			if record.links[other] == nil {
-				record.links[other] = s.new(r.Watch.Link.Target)
-			}
-			same := c.Not == (j == broken) // whether the two should match
-			if same {
-				value = record.links[other]
-			}
-		}
-		if value == nil {
-			value = s.new(r.Watch.Link.Target)
-		}
-		for _, rule := range r.On.Rules {
-			if rule.Link.Name != watched {
-				continue
-			}
-			if record.links[rule.Shared.Name] == nil {
-				record.links[rule.Shared.Name] = s.new(rule.Shared.Target)
-			}
-			if !set(value, rule.Theirs.Name, record.links[rule.Shared.Name]) {
-				return nil, nil, nil, false
-			}
-		}
-		return s, record, value, s.keep(record)
-	}
-	patch := func(s *scene, record, value *obj) {
-		s.add("a.call(%s, \"PATCH\", fmt.Sprintf(\"/%s/%%d\", %s), row{%q: %s}).expect(200)",
-			who, r.On.Plural, s.ref(record), lower(watched+"-id"), s.ref(value))
-	}
-
-	s, record, value, ok := arrange(-1)
+	method, path, ok := protected(w.m)
 	if !ok {
-		w.skip("any case: no setup makes it happen")
+		w.cannot("signin/sign-out", "no request needs a signed-in caller")
 		return
 	}
-	patch(s, record, value)
-	w.happened(s, r, record, value, nil)
-	w.test(s, name+"_Happens", "Setting the value creates the "+words(target.Name)+".", who == "me")
-
-	for j := range r.Compares {
-		s, record, value, ok := arrange(j)
-		if !ok {
-			w.skip("doing nothing when check %d fails: no setup works", j+1)
-			continue
-		}
-		patch(s, record, value)
-		s.add("a.expectCount(0, %q)", count(target))
-		w.test(s, name+"_DoesNothing", "The check fails, so nothing is created.", who == "me")
-	}
-
-	s, record, value, ok = arrange(-1)
-	if ok {
-		// The setup may already have filled the link. Then send that one back.
-		if old := record.links[watched]; old != nil {
-			value = old
-		} else {
-			record.links[watched] = value
-		}
-		patch(s, record, value)
-		s.add("a.expectCount(0, %q)", count(target))
-		w.test(s, name+"_Unchanged", "Sending the same value again is not a change.", who == "me")
-	} else {
-		w.skip("sending the same value again: no setup works")
-	}
+	s = w.scene()
+	s.used[s.me] = true
+	s.add("a.call(me, \"POST\", \"/logout\", nil).expect(204)")
+	s.add("a.call(me, %q, %q, nil).expect(401)", method, path)
+	w.test(s, "SignIn_SignOut", "After signing out, the session is gone.", true, "signin/sign-out")
 }

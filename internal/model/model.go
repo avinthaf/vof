@@ -27,6 +27,7 @@ type Model struct {
 // Entity is one thing the project stores.
 type Entity struct {
 	Name       string
+	Path       string // the .entity.vf file
 	Plural     string
 	Fields     []parser.Field
 	References []Reference // foreign keys held by this entity
@@ -35,6 +36,9 @@ type Entity struct {
 	Log        []Logged // fields whose values are kept
 
 	LogCreation, LogDeletion bool
+
+	// Where each was written, for reports.
+	SignInLine, CreationLine, UpdatesLine, DeletionLine int
 }
 
 // Logs reports whether the entity keeps any history.
@@ -48,6 +52,7 @@ type Rule struct {
 	Link    Reference // on this entity
 	Shared  Reference // on this entity
 	Theirs  Reference // on Link's target
+	Line    int
 }
 
 // Reference points from one entity to another.
@@ -58,6 +63,7 @@ type Reference struct {
 	OnDelete string // "block", "unlink" or "delete"
 	// AtLeastOne means each target "has many" of this entity.
 	AtLeastOne bool
+	Line       int
 }
 
 // ManyToMany links two entities in both directions.
@@ -127,7 +133,7 @@ func (b *builder) addEntities(files []*parser.File) {
 		}
 		seen[f.Entity] = f.Path
 
-		e := &Entity{Name: f.Entity, Plural: cmp.Or(f.Plural, Plural(f.Entity))}
+		e := &Entity{Name: f.Entity, Path: f.Path, Plural: cmp.Or(f.Plural, Plural(f.Entity))}
 		b.entities[e.Name] = e
 		if other, ok := b.plurals[e.Plural]; ok {
 			b.fail(f.Path, "the plural %q is already used by entity.%s", e.Plural, other)
@@ -243,7 +249,8 @@ func (b *builder) resolve() {
 		from := b.entities[key.from]
 		for _, c := range claims {
 			from.References = append(from.References,
-				Reference{Name: c.Name, Target: key.to, Optional: c.Optional, OnDelete: onDelete[c.OnDelete]})
+				Reference{Name: c.Name, Target: key.to, Optional: c.Optional,
+					OnDelete: onDelete[c.OnDelete], Line: c.Line})
 		}
 	}
 
@@ -264,7 +271,7 @@ func (b *builder) resolve() {
 		}
 		child := b.entities[key.to]
 		child.References = append(child.References,
-			Reference{Name: key.from, Target: key.from, Optional: true, OnDelete: "block"})
+			Reference{Name: key.from, Target: key.from, Optional: true, OnDelete: "block", Line: c.Line})
 		b.warnings = append(b.warnings, fmt.Sprintf(
 			"%s: entity.%s does not mention entity.%s, so the link is optional",
 			c.at, key.to, key.from))
@@ -340,7 +347,7 @@ func (b *builder) addSignIn(files []*parser.File) {
 				b.fail(at, "remove the field %q: sign-in adds the password itself", x.Name)
 			}
 		}
-		e.SignIn = f.SignIn.Field
+		e.SignIn, e.SignInLine = f.SignIn.Field, f.SignIn.Line
 	}
 }
 
@@ -362,7 +369,7 @@ func (b *builder) addRules(files []*parser.File) {
 				b.fail(at, "entity.%s has no link called %q", e.Name, r.Link)
 				continue
 			}
-			rule := Rule{Name: r.Name, Message: r.Message, Link: e.References[i]}
+			rule := Rule{Name: r.Name, Message: r.Message, Link: e.References[i], Line: r.Line}
 			target := b.entities[rule.Link.Target]
 			ok := true
 			for _, side := range []struct {

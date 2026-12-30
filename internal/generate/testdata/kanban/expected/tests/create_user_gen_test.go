@@ -9,11 +9,14 @@ import (
 	"testing"
 )
 
-// A good request saves the user.
+// Everything sent is saved.
 func TestCreateUser_Works(t *testing.T) {
 	a := start(t)
 	made := a.call(nil, "POST", "/users", row{"email": "new@example.com", "name": fit("New name", 0, 100), "password": password}).expect(201)
 	a.expectCount(1, "SELECT count(*) FROM users WHERE id = $1", made.id())
+	a.expectColumn("users", made.id(), "name", "text", fit("New name", 0, 100))
+	a.expectColumn("users", made.id(), "email", "text", "new@example.com")
+	a.call(nil, "POST", "/login", row{"email": "new@example.com", "password": password}).expect(204)
 }
 
 // A required value is left out.
@@ -22,8 +25,8 @@ func TestCreateUser_MissingName(t *testing.T) {
 	a.call(nil, "POST", "/users", row{"email": "new@example.com", "password": password}).expect(400)
 }
 
-// One character over the limit.
-func TestCreateUser_NameTooLong(t *testing.T) {
+// This value is refused.
+func TestCreateUser_NameAtMost(t *testing.T) {
 	a := start(t)
 	a.call(nil, "POST", "/users", row{"email": "new@example.com", "name": strings.Repeat("x", 101), "password": password}).expect(400)
 }
@@ -34,16 +37,16 @@ func TestCreateUser_MissingEmail(t *testing.T) {
 	a.call(nil, "POST", "/users", row{"name": fit("New name", 0, 100), "password": password}).expect(400)
 }
 
-// One character over the limit.
-func TestCreateUser_EmailTooLong(t *testing.T) {
+// This value is refused.
+func TestCreateUser_EmailAtMost(t *testing.T) {
 	a := start(t)
-	a.call(nil, "POST", "/users", row{"email": strings.Repeat("x", 255), "name": fit("New name", 0, 100), "password": password}).expect(400)
+	a.call(nil, "POST", "/users", row{"email": strings.Repeat("x", 250) + "@x.co", "name": fit("New name", 0, 100), "password": password}).expect(400)
 }
 
-// Not an email address.
-func TestCreateUser_BadEmail(t *testing.T) {
+// This value is refused.
+func TestCreateUser_EmailEmail(t *testing.T) {
 	a := start(t)
-	a.call(nil, "POST", "/users", row{"email": "nonsense", "name": fit("New name", 0, 100), "password": password}).expect(400)
+	a.call(nil, "POST", "/users", row{"email": fit("nonsense", 0, 254), "name": fit("New name", 0, 100), "password": password}).expect(400)
 }
 
 // The value is already used.

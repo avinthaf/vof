@@ -17,6 +17,8 @@ type Get struct {
 	OrderBy       *Path
 	Descending    bool
 	Line, ViaLine int
+	// Where each clause was written, or 0.
+	LimitLine, CursorLine, OrderLine int
 }
 
 // parseGet reads a whole "get" file. It holds one sentence with optional clauses.
@@ -63,18 +65,19 @@ func (p *sentence) get(g *Get) error {
 		return nil
 	}
 	for p.pos < len(p.tokens) {
+		line := p.tokens[p.pos].line
 		switch {
 		case p.accept(","):
 		case p.accept("limit", "to", "page-size"):
 			if err = once("limit to"); err == nil {
-				err = p.pageSize(g)
+				g.LimitLine, err = line, p.pageSize(g)
 			}
 		case p.accept("starting", "after", "cursor"):
 			err = once("starting after cursor")
-			g.Cursor = true
+			g.Cursor, g.CursorLine = true, line
 		case p.accept("order", "by"):
 			if err = once("order by"); err == nil {
-				err = p.order(g)
+				g.OrderLine, err = line, p.order(g)
 			}
 		default:
 			return p.fail(`expected "limit to page-size", "starting after cursor" or "order by"`)

@@ -2,9 +2,11 @@ package generate
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/format"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,11 +35,12 @@ type scene struct {
 
 // writer derives the tests from the model.
 type writer struct {
-	m       *model.Model
-	byName  map[string]*model.Entity
-	cases   []string // finished functions of the current file
-	names   map[string]bool
-	skipped []string
+	m      *model.Model
+	byName map[string]*model.Entity
+	need   *ledger
+	cases  []string // finished functions of the current file
+	names  map[string]bool
+	err    error
 }
 
 func (w *writer) scene() *scene {
@@ -160,7 +163,8 @@ func (s *scene) setup(signIn bool) []string {
 			continue
 		}
 		lines[i] = made
-		if slices.ContainsFunc(s.all, func(o *obj) bool { return o.name == name && s.used[o] }) {
+		word := regexp.MustCompile(`(^|[^\w"-])` + name + `($|[^\w"=-])`)
+		if slices.ContainsFunc(append(slices.Clone(lines[i+1:]), s.body...), word.MatchString) {
 			lines[i] = name + " := " + made
 		}
 	}
@@ -179,8 +183,9 @@ func literal(values map[string]string) string {
 	return "row{" + strings.Join(parts, ", ") + "}"
 }
 
-// test finishes one function. A name used twice gets a number.
-func (w *writer) test(s *scene, name, comment string, signIn bool) {
+// test finishes one function, and records what it proves.
+// A name used twice gets a number.
+func (w *writer) test(s *scene, name, comment string, signIn bool, proves ...string) {
 	base := name
 	for i := 2; w.names[name]; i++ {
 		name = fmt.Sprintf("%s%d", base, i)
@@ -190,33 +195,56 @@ func (w *writer) test(s *scene, name, comment string, signIn bool) {
 	lines = append(lines, s.body...)
 	w.cases = append(w.cases, fmt.Sprintf("// %s\nfunc Test%s(t *testing.T) {\n\t%s\n}\n",
 		comment, name, strings.Join(lines, "\n\t")))
+	w.prove(name, proves...)
 }
 
-// skip records a case that was not written, so nobody thinks it passed.
-func (w *writer) skip(format string, args ...any) {
-	note := fmt.Sprintf(format, args...)
-	if !slices.Contains(w.skipped, note) {
-		w.skipped = append(w.skipped, note)
+func (w *writer) prove(test string, proves ...string) {
+	for _, key := range proves {
+		// A test claiming something unlisted is a bug in voc.
+		if !w.need.known[key] && w.err == nil {
+			w.err = fmt.Errorf("Test%s claims %q, which nothing asks for", test, key)
+		}
+		if w.need.proven[key] == "" {
+			w.need.proven[key] = "Test" + test
+		}
+	}
+}
+
+// cannot says why no test could prove something.
+func (w *writer) cannot(key, format string, args ...any) {
+	if w.need.why[key] == "" {
+		w.need.why[key] = fmt.Sprintf(format, args...)
 	}
 }
 
 const notTested = "// Not tested: "
 
-// Untested lists what the generated tests leave out, as "scenario: reason".
+// Untested lists the promises no generated test proves.
 func Untested(files map[string][]byte) []string {
 	var out []string
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		if !strings.HasPrefix(path, "tests/") {
-			continue
-		}
-		name := strings.TrimSuffix(strings.TrimPrefix(path, "tests/"), "_gen_test.go")
-		for line := range strings.Lines(string(files[path])) {
-			if reason, ok := strings.CutPrefix(line, notTested); ok {
-				out = append(out, strings.ReplaceAll(name, "_", "-")+": "+strings.TrimSpace(reason))
-			}
+	for line := range strings.Lines(string(files[coveragePath])) {
+		if reason, ok := strings.CutPrefix(line, notTested); ok {
+			out = append(out, strings.TrimSpace(reason))
 		}
 	}
 	return out
+}
+
+const coveragePath = "tests/vof_coverage_gen_test.go"
+
+// report writes what every .vf promise is proved by.
+func (l *ledger) report() []byte {
+	var tested, missing strings.Builder
+	for _, o := range l.all {
+		if test := l.proven[o.id]; test != "" {
+			fmt.Fprintf(&tested, "// %s: %s\n//     %s\n", o.at, o.text, test)
+			continue
+		}
+		reason := cmp.Or(l.why[o.id], "voc writes no test for this yet")
+		fmt.Fprintf(&missing, "%s%s: %s (%s)\n", notTested, o.at, o.text, reason)
+	}
+	return []byte(Header + "\n// Every promise in the .vf files, and the test that proves it.\n//\n" +
+		missing.String() + "//\n" + tested.String() + "\npackage tests\n")
 }
 
 // fields and links of an entity, by name.
@@ -243,32 +271,6 @@ func limit(p *int) int {
 	return *p
 }
 
-// sample is a good value for a request, as a Go expression.
-func sample(f parser.Field) string {
-	switch f.Type {
-	case "email":
-		return `"new@example.com"`
-	case "number":
-		return "7"
-	case "yes-no":
-		return "true"
-	case "date":
-		return `"2027-02-01"`
-	case "datetime":
-		return `"2027-02-01T10:00:00Z"`
-	case "time":
-		return `"00:02:00"`
-	case "enums":
-		return strconv.Quote(f.Values[len(f.Values)-1])
-	}
-	return fmt.Sprintf("fit(%q, %d, %d)", "New "+f.Name, limit(f.AtLeast), limit(f.AtMost))
-}
-
-// comparable fields read back from the database as the text that was sent.
-func comparableField(f parser.Field) bool {
-	return !f.Unique && slices.Contains([]string{"text", "email", "enums", "number", "date"}, f.Type)
-}
-
 // factory writes the helper that inserts one record with every required value.
 func (w *writer) factory(e *model.Entity) string {
 	var out strings.Builder
@@ -291,16 +293,28 @@ func (w *writer) factory(e *model.Entity) string {
 			value = "a.next()"
 		case "yes-no":
 			value = "false"
+			if f.Unique {
+				value = "a.next()%2 == 0"
+			}
 		case "date", "datetime":
 			value = "someTime()"
+			if f.Unique {
+				value = "someTime().AddDate(0, 0, a.next())"
+			}
 		case "time":
 			value = "anHour"
+			if f.Unique {
+				value = "time.Duration(a.next()) * anHour"
+			}
 		case "enums":
 			first := f.Values[0]
 			if f.Default != nil {
 				first = *f.Default
 			}
 			value = strconv.Quote(first)
+			if f.Unique {
+				value = fmt.Sprintf("%#v[a.next()%%%d]", f.Values, len(f.Values))
+			}
 		default:
 			value = fmt.Sprintf(`fit(fmt.Sprintf("%s %%d", a.next()), %d, %d)`, f.Name, limit(f.AtLeast), limit(f.AtMost))
 		}
@@ -349,48 +363,44 @@ func (w *writer) required(e *model.Entity, seen []string) bool {
 	})
 }
 
-// tests adds a test file for every scenario, and the helpers they share.
+// tests adds a test file for every scenario, the helpers they share,
+// and a report of what they prove.
 func tests(m *model.Model, module string, files map[string][]byte) error {
-	w := &writer{m: m, byName: map[string]*model.Entity{}, names: map[string]bool{}}
+	w := &writer{m: m, byName: map[string]*model.Entity{}, names: map[string]bool{}, need: obligations(m)}
 	for _, e := range m.Entities {
 		w.byName[e.Name] = e
 	}
 	for _, e := range m.Entities {
 		if w.required(e, nil) {
-			files["tests/all_scenarios_gen_test.go"] = []byte(Header + "\n" + notTested +
-				"anything: required links form a loop, so no record can be set up first\n\npackage tests\n")
+			for _, o := range w.need.all {
+				w.cannot(o.id, "required links form a loop, so nothing can be set up")
+			}
+			files[coveragePath] = w.need.report()
 			return nil
 		}
 	}
 
 	done := func(scenario string) error {
-		if len(w.cases) == 0 && len(w.skipped) == 0 {
+		if len(w.cases) == 0 {
 			return nil
 		}
+		code := strings.Join(w.cases, "\n")
 		var out bytes.Buffer
-		out.WriteString(Header + "\n// From the " + scenario + " scenario.\n")
-		for _, note := range w.skipped {
-			out.WriteString(notTested + note + "\n")
-		}
-		out.WriteString("\npackage tests\n\n")
-		if len(w.cases) > 0 {
-			code := strings.Join(w.cases, "\n")
-			out.WriteString("import (\n")
-			for _, pkg := range []string{"fmt", "slices", "strings", "testing"} {
-				if pkg == "testing" || strings.Contains(code, pkg+".") {
-					out.WriteString(strconv.Quote(pkg) + "\n")
-				}
+		out.WriteString(Header + "\n// From the " + scenario + " scenario.\n\npackage tests\n\nimport (\n")
+		for _, pkg := range []string{"fmt", "slices", "strings", "testing"} {
+			if pkg == "testing" || strings.Contains(code, pkg+".") {
+				out.WriteString(strconv.Quote(pkg) + "\n")
 			}
-			out.WriteString(")\n\n" + code)
 		}
+		out.WriteString(")\n\n" + code)
 		path := "tests/" + snake(scenario) + "_gen_test.go"
 		src, err := format.Source(out.Bytes())
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		files[path] = src
-		w.cases, w.skipped = nil, nil
-		return nil
+		w.cases = nil
+		return w.err
 	}
 
 	for _, c := range m.Creates {
@@ -423,6 +433,10 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 			return err
 		}
 	}
+	w.session()
+	if err := done("sign-in"); err != nil {
+		return err
+	}
 
 	data := struct {
 		Module, SignIn, Field, Table, Key string
@@ -444,5 +458,6 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 		return fmt.Errorf("test helpers: %w", err)
 	}
 	files["tests/vof_harness_gen_test.go"] = src
+	files[coveragePath] = w.need.report()
 	return nil
 }

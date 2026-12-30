@@ -19,9 +19,10 @@ type File struct {
 //	log entity.<name> updates in <field>, <field>
 //	log entity.<name> deletion
 type Log struct {
-	Creation, Deletion bool
-	Updates            []string // the fields and links to keep
-	Line               int      // of the first "log" line
+	Creation, Deletion                      bool
+	Updates                                 []string // the fields and links to keep
+	Line                                    int      // of the first "log" line
+	CreationLine, UpdatesLine, DeletionLine int
 }
 
 // Rule is a fact that must stay true about every record.

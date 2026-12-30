@@ -128,6 +128,19 @@ func (a *app) expectCount(want int, query string, args ...any) {
 	}
 }
 
+// expectColumn checks one stored value. The text is read as the column's type.
+func (a *app) expectColumn(table string, id int64, column, kind string, value any) {
+	a.t.Helper()
+	a.expectCount(1, fmt.Sprintf("SELECT count(*) FROM %s WHERE id = $1 AND %s = $2::text::%s", table, column, kind),
+		id, fmt.Sprint(value))
+}
+
+// expectEmpty checks that a column holds nothing.
+func (a *app) expectEmpty(table string, id int64, column string) {
+	a.t.Helper()
+	a.expectCount(1, fmt.Sprintf("SELECT count(*) FROM %s WHERE id = $1 AND %s IS NULL", table, column), id)
+}
+
 // person is someone signed in. A nil person is signed out.
 type person struct {
 	id     int64

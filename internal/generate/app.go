@@ -46,6 +46,18 @@ type store struct {
 	SignIn                             *signIn      // set on the entity that authenticates
 }
 
+// UniqueTimes reports whether a uniqueness lookup takes a time.
+func (s *store) UniqueTimes() bool {
+	var all []unique
+	if s.Create != nil {
+		all = append(all, s.Create.Uniques...)
+	}
+	if s.Update != nil {
+		all = append(all, s.Update.Uniques...)
+	}
+	return slices.ContainsFunc(all, func(u unique) bool { return strings.HasPrefix(u.Type, "time.") })
+}
+
 type signIn struct {
 	Name, Var            string // User, users
 	Field, Query, Column string // email, the lookup, user_id
@@ -163,6 +175,7 @@ type input struct {
 
 type unique struct {
 	Name, Constraint, Message, Query string
+	Type                             string // the Go type of the value
 	Optional                         bool
 }
 
@@ -405,6 +418,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			}
 			out.Uniques = append(out.Uniques, unique{
 				Name:       stored.Name,
+				Type:       goTypes[f.Type],
 				Constraint: snake(e.Plural) + "_" + snake(f.Name) + "_key",
 				Message: fmt.Sprintf("%s %s with this %s already exists",
 					strings.ToUpper(article(e.Name)[:1])+article(e.Name)[1:], words(e.Name),
@@ -512,6 +526,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			}
 			out.Uniques = append(out.Uniques, unique{
 				Name:       stored.Name,
+				Type:       goTypes[f.Type],
 				Constraint: snake(e.Plural) + "_" + snake(f.Name) + "_key",
 				Message: fmt.Sprintf("%s %s with this %s already exists",
 					strings.ToUpper(article(e.Name)[:1])+article(e.Name)[1:], words(e.Name), words(f.Name)),
@@ -568,21 +583,24 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		for _, ch := range d.Checks {
 			out.Checks = append(out.Checks, build(e, ch, false))
 		}
-		for _, child := range m.Entities {
-			for _, r := range child.References {
-				if r.Target == e.Name && r.OnDelete == "block" {
-					out.Blockers = append(out.Blockers, blocker{
-						Constraint: snake(child.Plural) + "_" + snake(r.Name) + "_id_fkey",
-						Message:    fmt.Sprintf("this %s still has %s", words(e.Name), words(child.Plural)),
-					})
+		// A record removed along with this one can be blocked too.
+		for _, gone := range removed(m, e) {
+			for _, child := range m.Entities {
+				for _, r := range child.References {
+					if r.Target == gone.Name && r.OnDelete == "block" {
+						out.Blockers = append(out.Blockers, blocker{
+							Constraint: snake(child.Plural) + "_" + snake(r.Name) + "_id_fkey",
+							Message:    fmt.Sprintf("this %s still has %s", words(e.Name), words(child.Plural)),
+						})
+					}
 				}
 			}
-		}
-		for _, child := range m.Entities {
-			for _, r := range child.Rules {
-				if r.Shared.Target == e.Name {
-					out.Blockers = append(out.Blockers, blocker{ruleConstraint(child, r),
-						fmt.Sprintf("this %s still has %s", words(e.Name), words(child.Plural))})
+			for _, child := range m.Entities {
+				for _, r := range child.Rules {
+					if r.Shared.Target == gone.Name {
+						out.Blockers = append(out.Blockers, blocker{ruleConstraint(child, r),
+							fmt.Sprintf("this %s still has %s", words(e.Name), words(child.Plural))})
+					}
 				}
 			}
 		}
