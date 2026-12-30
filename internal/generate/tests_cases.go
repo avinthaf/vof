@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"vof/internal/model"
+	"vof/internal/parser"
 )
 
 // meet arranges the records so a check passes, or fails.
@@ -576,8 +577,6 @@ func (w *writer) list(l *model.List) {
 	e, name := l.Entity, exported(l.Name)
 	path := "/" + e.Plural
 
-	w.skip("the order of the results")
-
 	// mine arranges n records that the caller should see.
 	mine := func(n int) (*scene, []*obj, *obj) {
 		s := w.scene()
@@ -600,6 +599,8 @@ func (w *writer) list(l *model.List) {
 	if e == w.m.SignIn && l.Through != nil {
 		self = 1
 	}
+
+	w.ordered(l, mine, self)
 
 	s, records, _ := mine(2)
 	stranger := s.new(e.Name)
@@ -632,6 +633,235 @@ func (w *writer) list(l *model.List) {
 	}
 }
 
+// ordered checks that a list comes back in the order its file states.
+func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj, *obj), self int) {
+	s, records, _ := mine(3)
+	// The records go in as middle, lowest, highest.
+	if f := l.OrderBy; f != nil {
+		for i, rank := range []int{2, 1, 3} {
+			value, ok := ranked(*f, rank)
+			if !ok {
+				w.skip("the order of the results: %s values cannot be ranked yet", f.Type)
+				return
+			}
+			records[i].fields[ident(f.Name)] = value
+		}
+		if self == 1 {
+			value, _ := ranked(*f, 4)
+			s.me.fields[ident(f.Name)] = value
+		}
+	}
+	lowest := []*obj{records[0], records[1], records[2]} // by ID
+	if l.OrderBy != nil {
+		lowest = []*obj{records[1], records[0], records[2]}
+	}
+	if self == 1 {
+		lowest = append(lowest, s.me)
+	}
+	if l.Descending {
+		slices.Reverse(lowest)
+	}
+	var want []string
+	for _, o := range lowest {
+		want = append(want, s.ref(o))
+	}
+	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", "/"+l.Entity.Plural)
+	s.add("if want := []int64{%s}; !slices.Equal(got, want) {\n\t\tt.Errorf(\"listed %%v, want %%v\", got, want)\n\t}", strings.Join(want, ", "))
+	w.test(s, exported(l.Name)+"_InOrder", "The list is sorted as the file says.", true)
+}
+
+// ranked is a value that sorts by its rank.
+func ranked(f parser.Field, rank int) (string, bool) {
+	letter := string(rune('a' + rank))
+	switch f.Type {
+	case "text":
+		return fmt.Sprintf("fit(%q, %d, %d)", letter, limit(f.AtLeast), limit(f.AtMost)), true
+	case "email":
+		return strconv.Quote(letter + "@example.com"), true
+	case "number":
+		return strconv.Itoa(rank), true
+	case "date", "datetime":
+		return fmt.Sprintf("someTime().AddDate(0, 0, %d)", rank), true
+	case "time":
+		return fmt.Sprintf("%d*anHour", rank), true
+	}
+	return "", false
+}
+
+// plain is a database value and the text a "when" file writes for it.
+func plain(f parser.Field, of string) (stored, written string) {
+	switch f.Type {
+	case "email":
+		text := strconv.Quote("of-" + of + "@example.com")
+		return text, text
+	case "number":
+		return "5", `"5"`
+	case "enums":
+		text := strconv.Quote(f.Values[0])
+		return text, text
+	}
+	text := fmt.Sprintf("fit(%q, %d, %d)", f.Name+" of "+of, limit(f.AtLeast), limit(f.AtMost))
+	return text, text
+}
+
+// written works out what a "when" file puts in one field of the new record.
+// "sent" holds the text of values that came in the request.
+func (s *scene) written(v model.Value, record, value *obj, watched string, sent map[string]string) (string, bool) {
+	parts := v.Parts
+	if v.From != nil {
+		parts = []model.Text{{Source: v.From}}
+	}
+	var pieces []string
+	for _, part := range parts {
+		src := part.Source
+		if src == nil {
+			pieces = append(pieces, strconv.Quote(part.Plain))
+			continue
+		}
+		if src.IsLink() {
+			return "", false
+		}
+		of := record
+		if src.Through {
+			if of = record.links[src.Link.Name]; src.Link.Name == watched {
+				of = value
+			}
+		}
+		if of == nil {
+			return "", false
+		}
+		if text, ok := sent[src.Field.Name]; ok && !src.Through {
+			pieces = append(pieces, text)
+			continue
+		}
+		stored, text := plain(*src.Field, of.name)
+		of.fields[ident(src.Field.Name)] = stored
+		pieces = append(pieces, text)
+	}
+	return strings.Join(pieces, " + "), len(pieces) > 0
+}
+
+// happened checks that the new record exists, with the links and text expected.
+func (w *writer) happened(s *scene, r *model.Reaction, record, value *obj, sent map[string]string) {
+	var where, args []string
+	match := func(column, expression string) {
+		args = append(args, expression)
+		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
+	}
+	watched := r.Watch.Link.Name
+	for _, v := range r.Values {
+		if v.Link != nil && v.From != nil && v.From.IsLink() {
+			from := record.links[v.From.Link.Name]
+			if v.From.Link.Name == watched {
+				from = value
+			}
+			if from != nil {
+				match(snake(v.Link.Name)+"_id", s.ref(from))
+				continue
+			}
+		}
+		if v.Field != nil {
+			if text, ok := s.written(v, record, value, watched, sent); ok {
+				match(ident(v.Field.Name), text)
+				continue
+			}
+		}
+		name := ""
+		if v.Field != nil {
+			name = v.Field.Name
+		} else {
+			name = v.Link.Name
+		}
+		w.skip("what is written to the new %s's %s", words(r.Create.Name), name)
+	}
+	query := count(r.Create)
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	s.add("a.expectCount(1, %s)", strings.Join(append([]string{strconv.Quote(query)}, args...), ", "))
+}
+
+// onCreate tests a "when" file through the request that creates the record.
+// It reports false when no create request sends the watched link.
+func (w *writer) onCreate(r *model.Reaction) bool {
+	watched, name := r.Watch.Link.Name, exported(r.Name)
+	sends := func(l model.Link) bool { return l.Name == watched }
+	i := slices.IndexFunc(w.m.Creates, func(c *model.Create) bool {
+		return c.Entity == r.On && slices.ContainsFunc(c.References, sends)
+	})
+	if i < 0 {
+		return false
+	}
+	c := w.m.Creates[i]
+	link := c.References[slices.IndexFunc(c.References, sends)]
+	who := "nil"
+	if c.NeedsSignIn() {
+		who = "me"
+	}
+
+	// run writes one case. The check at "broken" fails, or none if -1.
+	run := func(broken int) bool {
+		s := w.scene()
+		record, body, ok := w.arrange(s, c, -1)
+		if !ok {
+			return false
+		}
+		var value *obj
+		for j, compare := range r.Compares {
+			other := compare.Left.Link.Name
+			if other == watched {
+				other = compare.Right.Link.Name
+			}
+			if record.links[other] == nil {
+				return false // the request does not decide it
+			}
+			if compare.Not == (j == broken) {
+				value = record.links[other]
+			}
+		}
+		if value == nil {
+			value = s.new(link.Target)
+		}
+		record.links[watched] = value
+		if !s.keep(record) {
+			return false
+		}
+		body[sentKey(link)] = s.ref(value)
+		sent := map[string]string{}
+		for _, f := range c.Fields {
+			key := f.Key
+			if key == "" {
+				key = lower(f.Name)
+			}
+			if expression, ok := body[key]; ok {
+				if f.Type == "number" {
+					expression = strconv.Quote(expression)
+				}
+				sent[f.Name] = expression
+			}
+		}
+		s.add("a.call(%s, \"POST\", \"/%s\", %s).expect(201)", who, r.On.Plural, literal(body))
+		if broken < 0 {
+			w.happened(s, r, record, value, sent)
+			w.test(s, name+"_HappensOnCreate", "Creating with the value creates the "+words(r.Create.Name)+".", who == "me")
+		} else {
+			s.add("a.expectCount(0, %q)", count(r.Create))
+			w.test(s, name+"_DoesNothingOnCreate", "The check fails, so nothing is created.", who == "me")
+		}
+		return true
+	}
+	if !run(-1) {
+		w.skip("setting %s while creating the %s: no setup works", watched, words(r.On.Name))
+		return true
+	}
+	for j := range r.Compares {
+		if !run(j) {
+			w.skip("doing nothing on create when check %d fails: no setup works", j+1)
+		}
+	}
+	return true
+}
+
 func (w *writer) reaction(r *model.Reaction) {
 	name, target := exported(r.Name), r.Create
 	for _, other := range w.m.Reactions {
@@ -651,9 +881,12 @@ func (w *writer) reaction(r *model.Reaction) {
 			return
 		}
 	}
+	created := w.onCreate(r)
 	i := slices.IndexFunc(w.m.Updates, func(u *model.Update) bool { return u.Entity == r.On && u.Sends(watched) })
 	if i < 0 {
-		w.skip("any case: no update scenario sends %s", watched)
+		if !created {
+			w.skip("any case: no scenario sends %s", watched)
+		}
 		return
 	}
 	u := w.m.Updates[i]
@@ -713,37 +946,8 @@ func (w *writer) reaction(r *model.Reaction) {
 		return
 	}
 	patch(s, record, value)
-	where := []string{}
-	args := []string{}
-	for _, v := range r.Values {
-		if v.Link == nil || v.From == nil || !v.From.IsLink() {
-			continue
-		}
-		from := record.links[v.From.Link.Name]
-		if v.From.Link.Name == watched {
-			from = value
-		}
-		if from == nil {
-			continue
-		}
-		args = append(args, s.ref(from))
-		where = append(where, fmt.Sprintf("%s_id = $%d", snake(v.Link.Name), len(args)))
-	}
-	query := count(target)
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
-	}
-	s.add("a.expectCount(1, %s)", strings.Join(append([]string{strconv.Quote(query)}, args...), ", "))
+	w.happened(s, r, record, value, nil)
 	w.test(s, name+"_Happens", "Setting the value creates the "+words(target.Name)+".", who == "me")
-
-	if slices.ContainsFunc(w.m.Creates, func(c *model.Create) bool {
-		return c.Entity == r.On && slices.ContainsFunc(c.References, func(l model.Link) bool { return l.Name == watched })
-	}) {
-		w.skip("setting %s while creating the %s", watched, words(r.On.Name))
-	}
-	if slices.ContainsFunc(r.Values, func(v model.Value) bool { return v.Link == nil }) {
-		w.skip("the text written to the new %s", words(target.Name))
-	}
 
 	for j := range r.Compares {
 		s, record, value, ok := arrange(j)
