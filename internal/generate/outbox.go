@@ -68,7 +68,12 @@ func different(s model.Source) string {
 	old, now := "before."+name, "record."+name
 	optional := s.IsLink() && s.Link.Optional || !s.IsLink() && s.Field.Optional
 	isTime := !s.IsLink() && (s.Field.Type == "date" || s.Field.Type == "datetime")
+	isDecimal := !s.IsLink() && s.Field.Type == "decimal"
 	switch {
+	case optional && isDecimal:
+		return fmt.Sprintf("(%s == nil || !sameDecimal(*%s, *%s))", old, old, now)
+	case isDecimal:
+		return fmt.Sprintf("!sameDecimal(%s, %s)", old, now)
 	case optional && isTime:
 		return fmt.Sprintf("(%s == nil || !%s.Equal(*%s))", old, old, now)
 	case optional:

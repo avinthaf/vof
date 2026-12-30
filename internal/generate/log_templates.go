@@ -142,7 +142,7 @@ func (s *{{$.Name}}Service) logCreation(ctx context.Context, after domain.{{$.Na
 // logChanges adds one line for each logged value that changed.
 func (s *{{$.Name}}Service) logChanges(ctx context.Context, before, after domain.{{$.Name}}, actorID int64) error {
 {{- range .Changes}}
-	if from, to := {{.Before}}, {{.After}}; !sameText(from, to) {
+	if from, to := {{.Before}}, {{.After}}; !{{.Same}}(from, to) {
 		entry, err := s.logEntry(ctx, after.ID, actorID, "changed")
 		if err != nil {
 			return err

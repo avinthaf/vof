@@ -54,7 +54,7 @@ var Files embed.FS
 
 var goTypes = map[string]string{
 	"text": "string", "email": "string", "number": "int64",
-	"date": "time.Time", "datetime": "time.Time", "yes-no": "bool", "enums": "string", "time": "time.Duration",
+	"date": "time.Time", "datetime": "time.Time", "yes-no": "bool", "enums": "string", "decimal": "string", "time": "time.Duration",
 }
 
 // domain writes the Go struct for one entity.

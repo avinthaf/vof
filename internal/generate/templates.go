@@ -718,6 +718,9 @@ func (r {{.Create.Method}}Request) input() (in service.{{.Create.Method}}Input, 
 {{- else if eq .Kind "enums"}}
 		value := *r.{{.Name}}
 		problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
+{{- else if eq .Kind "decimal"}}
+		value := *r.{{.Name}}
+		problems = append(problems, checkDecimal("{{.JSON}}", value)...)
 {{- else if eq .Kind "datetime"}}
 		value, err := time.Parse(time.RFC3339, *r.{{.Name}})
 		if err != nil {
@@ -1025,6 +1028,9 @@ func (r {{.Method}}Request) input() (in service.{{.Method}}Input, problems []str
 {{- else if eq .Kind "enums"}}
 			value := *r.{{.Name}}.Value
 			problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
+{{- else if eq .Kind "decimal"}}
+			value := *r.{{.Name}}.Value
+			problems = append(problems, checkDecimal("{{.JSON}}", value)...)
 {{- else if eq .Kind "datetime"}}
 			value, err := time.Parse(time.RFC3339, *r.{{.Name}}.Value)
 			if err != nil {
@@ -1490,3 +1496,41 @@ func New(db *pgxpool.Pool) (routes http.Handler, run, drain func(context.Context
 }
 {{end}}
 `)
+
+// decimalTemplates are used only when a field is a decimal.
+const decimalTemplates = `
+{{define "handler-decimal"}}package handler
+
+import "regexp"
+
+// Up to 20 digits before the point, and 10 after.
+var decimalPattern = regexp.MustCompile(~^-?(0|[1-9]\d{0,19})(\.\d{1,10})?$~)
+
+func checkDecimal(name, value string) []string {
+	if decimalPattern.MatchString(value) {
+		return nil
+	}
+	return []string{name + " must be a number like 12.50"}
+}
+{{end}}
+
+{{define "service-decimal"}}package service
+
+import "math/big"
+
+// sameDecimal reports that 1.5 and 1.50 are one number.
+func sameDecimal(a, b string) bool {
+	x, first := new(big.Rat).SetString(a)
+	y, second := new(big.Rat).SetString(b)
+	return first && second && x.Cmp(y) == 0
+}
+
+// sameDecimalText is sameDecimal for values that may be empty.
+func sameDecimalText(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return sameDecimal(*a, *b)
+}
+{{end}}
+`

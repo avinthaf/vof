@@ -766,6 +766,13 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		}
 	}
 
+	if slices.ContainsFunc(m.Entities, func(e *model.Entity) bool {
+		return slices.ContainsFunc(e.Fields, func(f parser.Field) bool { return f.Type == "decimal" })
+	}) {
+		shared["internal/handler/vof_decimal_gen.go"] = "handler-decimal"
+		shared["internal/service/vof_decimal_gen.go"] = "service-decimal"
+	}
+
 	for path, name := range shared {
 		if err := render(path, name, data); err != nil {
 			return err
@@ -833,7 +840,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates)))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

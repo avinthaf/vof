@@ -115,6 +115,11 @@ func plain(f parser.Field, of string) (stored, written string) {
 			return "6", `"6"`
 		}
 		return "5", `"5"`
+	case "decimal":
+		if of == "right" {
+			return `"6.5"`, `"6.5"`
+		}
+		return `"5.5"`, `"5.5"`
 	case "enums":
 		text := strconv.Quote(f.Values[0])
 		return text, text

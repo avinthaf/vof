@@ -291,6 +291,8 @@ func (w *writer) factory(e *model.Entity) string {
 			value = `fmt.Sprintf("u%d@example.com", a.next())`
 		case "number":
 			value = "a.next()"
+		case "decimal":
+			value = `fmt.Sprintf("%d.5", a.next())`
 		case "yes-no":
 			value = "false"
 			if f.Unique {

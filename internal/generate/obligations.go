@@ -53,7 +53,7 @@ func fieldRules(f parser.Field) []string {
 		out = append(out, "choices")
 	case "email":
 		out = append(out, "email")
-	case "number", "yes-no", "date", "datetime", "time":
+	case "number", "decimal", "yes-no", "date", "datetime", "time":
 		out = append(out, "format")
 	}
 	return out

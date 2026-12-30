@@ -139,13 +139,21 @@ A field is text unless you give a type **(proposed)**.
 |---|---|---|
 | `text` | `string` | `text`, or `varchar(n)` with a limit |
 | `number` | `int64` | `bigint` |
-| `decimal` | `decimal.Decimal` from `shopspring/decimal` | `numeric` |
+| `decimal` | `string` | `numeric` |
 | `date` | `time.Time` | `date` |
 | `datetime` | `time.Time` | `timestamptz` |
 | `yes-no` | `bool` | `boolean` |
 | `email` | `string`, format checked | `varchar(254)` |
 | `enums` | `string` **(proposed)** | `text` with a `CHECK` **(proposed)** |
 | `time-dd:hh:mm` | `time.Duration` **(proposed)** | `interval` **(proposed)** |
+
+A `decimal` is sent as text, like `"12.50"`, so no precision is lost. A JSON number is refused.
+
+It allows 20 digits before the point and 10 after. Replies keep the digits after the point.
+
+`1.5` and `1.50` are the same value. Changing one to the other is not logged.
+
+`voc` cannot calculate with decimals yet.
 
 A `datetime` is sent like `2026-01-31T14:30:00+10:00`. Replies give it in UTC.
 

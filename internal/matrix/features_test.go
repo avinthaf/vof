@@ -22,6 +22,7 @@ var features = []feature{
 	{"text", []string{"required", "optional", "limits", "optional-limits", "unique"}},
 	{"mail", []string{"required", "optional", "unique"}},
 	{"number", []string{"required", "optional", "unique"}},
+	{"price", []string{"required", "optional", "unique"}},
 	{"flag", []string{"required", "optional"}},
 	{"day", []string{"required", "optional", "unique"}},
 	{"moment", []string{"required", "optional", "now"}},
@@ -34,8 +35,8 @@ var features = []feature{
 	{"update", []string{"none", "all", "listed", "two"}},
 	{"delete", []string{"owner", "group", "anyone", "none"}},
 	{"list", []string{"owner", "group"}},
-	{"order", []string{"none", "title-asc", "number-desc", "day-asc", "moment-desc", "level-asc", "span-desc"}},
-	{"limit", []string{"none", "small", "most"}},
+	{"order", []string{"none", "title-asc", "number-desc", "day-asc", "moment-desc", "level-asc", "span-desc", "price-asc"}},
+	{"limit", []string{"none", "small", "tiny", "most"}},
 	{"cursor", []string{"off", "on"}},
 	{"log", []string{"none", "all", "updates", "deletion"}},
 	{"when", []string{"none", "link", "field"}},
@@ -73,7 +74,7 @@ func fix(c choice) {
 	}
 	// Ordering by an optional field is refused.
 	needs := map[string]string{"title-asc": "", "number-desc": "number", "day-asc": "day",
-		"moment-desc": "moment", "level-asc": "level", "span-desc": "span"}
+		"moment-desc": "moment", "level-asc": "level", "span-desc": "span", "price-asc": "price"}
 	if field := needs[c["order"]]; field != "" && c[field] == "optional" {
 		c["order"] = "title-asc"
 	}
@@ -197,6 +198,7 @@ func project(c choice) map[string]string {
 	add(c["text"], unique(c["text"])+"code"+limits)
 	add(c["mail"], unique(c["mail"])+"contact as email")
 	add(c["number"], unique(c["number"])+"amount as number")
+	add(c["price"], unique(c["price"])+"price as decimal")
 	add(c["flag"], "urgent as yes-no")
 	add(c["day"], unique(c["day"])+"due-date as date")
 	now := ""
@@ -230,7 +232,7 @@ func project(c choice) map[string]string {
 	}
 	switch c["log"] {
 	case "all":
-		item += "log entity.item creation\nlog entity.item updates in title, code, amount, due-date, level\nlog entity.item deletion\n"
+		item += "log entity.item creation\nlog entity.item updates in title, code, amount, price, due-date, level\nlog entity.item deletion\n"
 	case "updates":
 		item += "log entity.item updates in title, code, level\n"
 	case "deletion":
@@ -326,6 +328,8 @@ func project(c choice) map[string]string {
 	switch c["limit"] {
 	case "small":
 		list += "limit to page-size with default 4 and at most 6\n"
+	case "tiny":
+		list += "limit to page-size with default 2 and at most 5\n"
 	case "most":
 		list += "limit to page-size with at most 50\n"
 	}
@@ -334,7 +338,7 @@ func project(c choice) map[string]string {
 	}
 	if field, direction, ok := strings.Cut(c["order"], "-"); ok {
 		field = map[string]string{"title": "title", "number": "amount", "day": "due-date",
-			"moment": "seen-at", "level": "level", "span": "effort"}[field]
+			"moment": "seen-at", "level": "level", "span": "effort", "price": "price"}[field]
 		way := map[string]string{"asc": "ascending", "desc": "descending"}[direction]
 		list += fmt.Sprintf("order by entity.item.%s %s\n", field, way)
 	}

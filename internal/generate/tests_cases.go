@@ -139,6 +139,8 @@ func sample(f parser.Field) (send, stored string) {
 		return same(`"new@example.com"`)
 	case "number":
 		return "700001", `"700001"`
+	case "decimal":
+		return same(`"1234.50"`)
 	case "yes-no":
 		return "true", `"true"`
 	case "date":
@@ -966,7 +968,7 @@ func (w *writer) list(l *model.List) {
 	if stranger.links[l.Owner.Name] = s.new(l.Owner.Target); l.Owner.Target == w.m.SignIn.Name {
 		s.keep(stranger)
 	}
-	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", path)
+	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", holding(l, 2+self))
 	s.add("if len(got) != %d || !slices.Contains(got, %s) || !slices.Contains(got, %s) || slices.Contains(got, %s) {\n\t\tt.Errorf(\"listed %%v\", got)\n\t}",
 		2+self, s.ref(records[0]), s.ref(records[1]), s.ref(stranger))
 	w.test(s, name+"_OnlyMine", "The list holds the caller's records and no others.", true, key("mine"))
@@ -1000,6 +1002,15 @@ func (w *writer) list(l *model.List) {
 			min(3+self, 4), min(3+self, 4))
 		w.test(s, name+"_Pages", "Two pages hold everything once.", true, key("cursor"))
 	}
+}
+
+// holding is the path to one page that fits n records.
+func holding(l *model.List, n int) string {
+	path := "/" + l.Entity.Plural
+	if l.Default < n {
+		path += fmt.Sprintf("?pageSize=%d", min(n, l.Max))
+	}
+	return path
 }
 
 // ordered checks that a list comes back in the order its file states.
@@ -1044,7 +1055,7 @@ func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj), self in
 	for _, o := range lowest {
 		want = append(want, s.ref(o))
 	}
-	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", "/"+l.Entity.Plural)
+	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", holding(l, len(want)))
 	s.add("if want := []int64{%s}; !slices.Equal(got, want) {\n\t\tt.Errorf(\"listed %%v, want %%v\", got, want)\n\t}", strings.Join(want, ", "))
 	w.test(s, exported(l.Name)+"_InOrder", "The list is sorted as the file says.", true, proof)
 }
@@ -1059,6 +1070,8 @@ func ranked(f parser.Field, rank int) (string, bool) {
 		return strconv.Quote(letter + "@example.com"), true
 	case "number":
 		return strconv.Itoa(rank), true
+	case "decimal":
+		return strconv.Quote(strconv.Itoa(rank) + ".5"), true
 	case "date", "datetime":
 		return fmt.Sprintf("someTime().AddDate(0, 0, %d)", rank), true
 	case "time":

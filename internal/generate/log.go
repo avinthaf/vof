@@ -21,6 +21,7 @@ type change struct {
 	Lookup        string // reads a linked record's name, or ""
 	ID, OldID     string // the Go link values, for that lookup
 	Optional      bool
+	Same          string // the function that compares Before with After
 }
 
 // named adds the method that reads a record's name, and returns it.
@@ -58,7 +59,7 @@ func logs(m *model.Model, byName map[string]*model.Entity, get func(*model.Entit
 			h.Actor, h.ActorName = use(e, m.SignIn), method
 		}
 		for _, l := range e.Log {
-			one := change{Name: l.Name}
+			one := change{Name: l.Name, Same: "sameText"}
 			field := exported(l.Name)
 			text := "logText"
 			if l.Link != nil {
@@ -69,6 +70,8 @@ func logs(m *model.Model, byName map[string]*model.Entity, get func(*model.Entit
 					one.ID, one.OldID = "after."+field, "before."+field
 					one.Optional = l.Link.Optional
 				}
+			} else if l.Field.Type == "decimal" {
+				one.Same = "sameDecimalText"
 			} else if l.Field.Type == "date" {
 				text = "logDate"
 			}
