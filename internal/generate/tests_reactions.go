@@ -240,7 +240,9 @@ func (f *firing) ruled(r *model.Reaction) bool {
 			if f.record.links[rule.Shared.Name] == nil {
 				f.record.links[rule.Shared.Name] = f.s.new(rule.Shared.Target)
 			}
-			if !set(f.value, rule.Theirs.Name, f.record.links[rule.Shared.Name]) {
+			if rule.Member != nil {
+				f.s.pair(rule.Member, f.record.links[rule.Shared.Name], f.value)
+			} else if !set(f.value, rule.Theirs.Name, f.record.links[rule.Shared.Name]) {
 				return false
 			}
 		}

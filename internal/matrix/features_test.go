@@ -394,6 +394,20 @@ var extras = map[string]map[string]string{
 		"tell-doer.scenario.vf":    "when entity.job.doer is set\nthen create entity.note with body = \"Do it\", user = entity.job.doer\n",
 		"tell-checker.scenario.vf": "when entity.job.checker is set\nthen create entity.note with body = \"Check it\", user = entity.job.checker\n",
 	},
+	"membership": {
+		"user.entity.vf": "one entity.user has unique email as email, name\none entity.user authenticates with email and password\n" +
+			"one entity.user may have many entity.clubs\n",
+		"club.entity.vf": "one entity.club has name\none entity.club may have many entity.users\n" +
+			"    with role as enums \"admin\", \"member\" with default \"member\"\n",
+		"job.entity.vf": "one entity.job has title, one entity.club\none entity.job may have one entity.user with fieldname doer\n" +
+			"check doer has role in the entity.club\notherwise fail with \"Not in this club.\"\n",
+		"create-club.scenario.vf": "create one entity.club with name\nthen link entity.club to current entity.user with role \"admin\"\n",
+		"create-job.scenario.vf": "check current entity.user has role \"admin\" in entity.club\ncreate one entity.job with title, club, doer?\n" +
+			"otherwise fail with \"Admins only.\"\n",
+		"update-job.scenario.vf": "update entity.job with title, doer\n",
+		"view-jobs.scenario.vf": "check current entity.user has role in entity.club\nget entity.jobs for entity.club\n" +
+			"limit to page-size with default 2 and at most 5\nstarting after cursor\notherwise fail with \"Members only.\"\n",
+	},
 	"nobody signs in": {
 		"thing.entity.vf":          "one entity.thing has name with at most 40 characters, size as number\none entity.thing may have note\n",
 		"create-thing.scenario.vf": "create one entity.thing\n",

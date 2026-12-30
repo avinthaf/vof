@@ -241,6 +241,59 @@ Either entity can state the relationship. The compiler merges both sides.
 
 Version 0.1 rejects one-to-one and self-referencing relationships **(proposed)**.
 
+### Many-to-many links
+
+```
+one entity.board may have many entity.users
+    with role as enums "admin", "member" with default "member"
+one entity.user may have many entity.boards
+```
+
+Both sides say `many`. That builds a `boards_users` table, so you write no extra entity.
+
+`with` adds a value kept for each pair. State it on one side only.
+
+Put a comma before each further `with`. `unique` is not supported there yet.
+
+`many` is its own sentence. It can't go in a comma list of fields.
+
+#### Joining
+
+```
+create one entity.board with title
+then link entity.board to current entity.user with role "admin"
+```
+
+This adds the pair. A required value with no default must be stated.
+
+Only the new record and `current` entity.user can be paired so far.
+
+#### Checking membership
+
+```
+check current entity.user has role "admin" in entity.board
+check current entity.user has role in entity.board
+```
+
+The first lets admins through. The second lets any member through.
+
+`entity.board` is the one the caller names. A create must list `board` in `with`.
+
+A refusal returns `403 Forbidden`. It works for `create` and `get`, not yet `update` or `delete`.
+
+#### Rules on membership
+
+```
+check assignee has role in the entity.board
+otherwise fail with "Assignee does not belong to this task's board."
+```
+
+The assignee must be a member of the task's board. A refusal returns `409 Conflict`.
+
+With no value, the database enforces it too, using a foreign key to the pair table.
+
+With a value, such as `has role "admin"`, only the service checks it.
+
 ### Named links
 
 ```
@@ -384,12 +437,13 @@ A scenario says what one request does. Its lines run from top to bottom.
 
 ```
 check[(<name>)] current entity.<a> has [no | one] entity.<b>
+check[(<name>)] current entity.<a> has <field> ["<value>"] in entity.<b>
 check[(<name>)] <link> belongs to current entity.<b>
 check[(<name>)] entity.<a> belongs to current entity.<b> [via entity.<a>.<link>]
 [then] create one entity.<a> [with <fields>]
 [then] update one entity.<a> [with <fields>]
 [then] delete [one] entity.<a>
-[then] [link | unlink] [current] entity.<a> [to | from] [current] entity.<b> [via entity.<a>.<link>]
+[then] [link | unlink] [current] entity.<a> [to | from] [current] entity.<b> [via entity.<a>.<link>] [with <field> "<value>"]
 otherwise[(<name>)] fail with "<message>"
 ```
 
@@ -705,6 +759,20 @@ This builds `GET /notifications`. No session returns `401`. No records returns a
 
 Some entities link to the same place twice. Then add `via entity.task.assignee`.
 
+#### A record the caller names
+
+```
+check current entity.user has role in entity.board
+get entity.tasks for entity.board
+otherwise fail with "You are not a member of this board."
+```
+
+Without `current`, the caller names the board: `GET /tasks?boardId=3`.
+
+A missing `boardId` returns `400`. A board you're not in returns `403`, even if it doesn't exist.
+
+With no `check`, anyone signed in can list any board. The build warns about that.
+
 #### Pages
 
 ```
@@ -730,7 +798,7 @@ Records with the same value are ordered by ID. Without `order by`, the newest co
 
 - Filtering, or ordering by two fields or an optional one.
 - Two `get` files for one entity.
-- A list without `for current`.
+- A `check` on a `for current` list.
 
 ### Reacting to a change
 
@@ -885,7 +953,8 @@ It does not build these yet:
 - an update that moves a record a rule depends on
 - a delete that could leave a `has many` side empty
 - moving a record that is already linked
-- filling a many-to-many link
+- adding someone else to a many-to-many link, removing a pair, or changing its values
+- a membership check on an `update` or `delete`
 
 For now, a request scenario needs one `create`, `update`, `delete` or `get` line.
 

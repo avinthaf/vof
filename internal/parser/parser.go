@@ -111,7 +111,15 @@ func (p *sentence) parse() error {
 		if err != nil {
 			return err
 		}
-		p.file.Relations = append(p.file.Relations, Relation{Target: target, Many: true, Optional: optional, Line: line})
+		r := Relation{Target: target, Many: true, Optional: optional, Line: line}
+		for p.accept("with") || p.accept(",", "with") {
+			f, err := p.field(false)
+			if err != nil {
+				return err
+			}
+			r.With = append(r.With, f)
+		}
+		p.file.Relations = append(p.file.Relations, r)
 		return p.end()
 	}
 	return p.items(optional)
@@ -130,12 +138,21 @@ func (p *sentence) ruleCheck() error {
 		return p.fail("expected a link name")
 	}
 	p.pos++
-	for _, word := range []string{"belongs", "to", "the"} {
-		if err := p.expect(word); err != nil {
+	var err error
+	if p.accept("has") {
+		if r.Field, r.Value, err = p.holding(); err != nil {
 			return err
 		}
+		if err := p.expect("the"); err != nil {
+			return err
+		}
+	} else {
+		for _, word := range []string{"belongs", "to", "the"} {
+			if err := p.expect(word); err != nil {
+				return err
+			}
+		}
 	}
-	var err error
 	if r.Other, err = p.entity(); err != nil {
 		return err
 	}
@@ -144,6 +161,19 @@ func (p *sentence) ruleCheck() error {
 		return p.ruleOtherwise()
 	}
 	return p.end()
+}
+
+// holding reads the rest of: has <field> ["value"] in
+func (p *sentence) holding() (field, value string, err error) {
+	field = p.peek()
+	if !namePattern.MatchString(field) || slices.Contains(reserved, field) {
+		return "", "", p.fail("expected a field name")
+	}
+	p.pos++
+	if text, ok := p.quoted(); ok {
+		value = text
+	}
+	return field, value, p.expect("in")
 }
 
 // otherwise reads: otherwise fail with "<message>"

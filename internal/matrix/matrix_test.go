@@ -262,6 +262,13 @@ func bump(pattern string, by int) func(string) (string, bool) {
 }
 
 var changes = []change{
+	{kind: "any role passes", file: "create-job.scenario.vf", edit: swap(`has role "admin"`, "has role")},
+	{kind: "no membership check", file: "create-job.scenario.vf", edit: swap(`(?s)^check [^\n]*\n(.*)otherwise [^\n]*\n`, "$1")},
+	{kind: "creator gets no role", file: "create-club.scenario.vf", edit: swap(` with role "admin"`, "")},
+	{kind: "creator does not join", file: "create-club.scenario.vf", edit: swap(`then link [^\n]*\n`, "")},
+	{kind: "list wants admins", file: "view-jobs.scenario.vf", edit: swap(`has role`, `has role "admin"`)},
+	{kind: "no list check", file: "view-jobs.scenario.vf", edit: swap(`(?s)^check [^\n]*\n(.*)otherwise [^\n]*\n`, "$1")},
+	{kind: "no membership rule", file: "job.entity.vf", edit: swap(`check doer[^\n]*\notherwise [^\n]*\n`, "")},
 	{kind: "cascade becomes block", file: "card.entity.vf", edit: swap(`on delete remove`, "on delete block")},
 	{kind: "clear becomes block", file: "tag.entity.vf", edit: swap(`on delete clear`, "on delete block")},
 	{kind: "a longer limit", file: ".entity.vf", edit: bump(`at most (\d+) characters`, 7)},

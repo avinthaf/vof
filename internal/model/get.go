@@ -25,6 +25,8 @@ type List struct {
 	// Through is the signed-in record's link to the same entity.
 	// Nil means Owner points at the signed-in record itself.
 	Through      *Reference
+	Named        bool          // the caller names the owner record
+	Checks       []*Check      // membership checks on that record
 	OrderBy      *parser.Field // nil orders by ID
 	Descending   bool
 	Default, Max int
@@ -45,9 +47,23 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 	}
 	listed[e.Name] = s.Path
 
-	through, err := m.through(g.Owner)
-	if err != nil {
-		fail(g.Line, "%v", err)
+	var through *Reference
+	switch {
+	case !g.Named:
+		var err error
+		if through, err = m.through(g.Owner); err != nil {
+			fail(g.Line, "%v", err)
+			return
+		}
+		if len(s.Checks) > 0 {
+			fail(s.Checks[0].Line, `"check" needs a list the caller names, such as "for entity.%s"`, g.Owner)
+			return
+		}
+	case m.SignIn == nil:
+		fail(g.Line, `"get" needs an entity that authenticates`)
+		return
+	case m.entity(g.Owner) == nil:
+		fail(g.Line, "unknown entity.%s: add %s.entity.vf", g.Owner, g.Owner)
 		return
 	}
 	found := linksTo(e, g.Owner)
@@ -65,7 +81,28 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 
 	l := &List{Name: s.Name, Path: s.Path, Line: g.Line, LimitLine: g.LimitLine,
 		CursorLine: g.CursorLine, OrderLine: g.OrderLine, Entity: e, Owner: found[0], Through: through, Cursor: g.Cursor,
-		Descending: g.Descending, Default: g.Default, Max: cmp.Or(g.Max, largestPage)}
+		Descending: g.Descending, Default: g.Default, Max: cmp.Or(g.Max, largestPage), Named: g.Named}
+	for _, check := range s.Checks {
+		if check.Field == "" || check.Target != g.Owner {
+			fail(check.Line, "a list can only check \"current entity.%s has <field> in entity.%s\" yet", m.SignIn.Name, g.Owner)
+			return
+		}
+		member, err := m.membership(check)
+		if err != nil {
+			fail(check.Line, "%v", err)
+			return
+		}
+		message, err := m.message(check.Message)
+		if err != nil {
+			fail(check.Line, "%v", err)
+			return
+		}
+		l.Checks = append(l.Checks, &Check{Member: member, Message: message, Line: check.Line})
+	}
+	if l.Named && len(l.Checks) == 0 {
+		m.Warnings = append(m.Warnings, fmt.Sprintf("%s:%d: nothing is checked, so anyone can list the %s of any %s",
+			s.Path, g.Line, e.Plural, g.Owner))
+	}
 	l.Default = cmp.Or(l.Default, min(defaultPage, l.Max))
 	if l.Default > l.Max {
 		fail(g.Line, "the default page size %d is larger than the most, %d", l.Default, l.Max)

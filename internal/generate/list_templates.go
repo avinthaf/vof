@@ -89,9 +89,24 @@ import (
 	"{{.Module}}/internal/domain"
 )
 {{with .List}}
-// {{.Method}} lists the caller's records.
-func (s *{{$.Name}}Service) {{.Method}}(ctx context.Context, after *domain.Position, limit int, {{.Current}} int64) ([]domain.{{$.Name}}, *domain.Position, error) {
-{{- if .Through}}
+// {{.Method}} lists {{if .Named}}the records under the one the caller names{{else}}the caller's records{{end}}.
+func (s *{{$.Name}}Service) {{.Method}}(ctx context.Context, after *domain.Position, limit int{{if .Named}}, owner{{end}}, {{.Current}} int64) ([]domain.{{$.Name}}, *domain.Position, error) {
+{{- range .Checks}}
+	if held, err := s.{{.Dep}}.{{.Holds}}(ctx, owner, {{$.List.Current}}, {{printf "%q" .Value}}); err != nil {
+		return nil, nil, err
+	} else if !held {
+{{- range .Lookups}}
+		{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, {{$.List.Current}})
+		if err != nil {
+			return nil, nil, err
+		}
+{{- end}}
+		return nil, nil, domain.Forbidden({{.Message}})
+	}
+{{- end}}
+{{- if .Named}}
+	return s.store.{{.Method}}(ctx, owner, after, limit)
+{{- else if .Through}}
 	mine, err := s.{{.Dep}}.{{.Through}}(ctx, {{.Current}})
 	if err != nil || mine == nil {
 		return nil, nil, err
@@ -144,7 +159,14 @@ func {{.Method}}(s *service.{{$.Name}}Service) http.HandlerFunc {
 			}
 		}
 {{- end}}
-		records, {{if .Cursor}}next{{else}}_{{end}}, err := s.{{.Method}}(r.Context(), after, limit, signedIn(r))
+{{- if .Named}}
+		owner, err := strconv.ParseInt(r.URL.Query().Get("{{.Named}}"), 10, 64)
+		if err != nil {
+			fail(w, domain.Invalid("{{.Named}} is required"))
+			return
+		}
+{{- end}}
+		records, {{if .Cursor}}next{{else}}_{{end}}, err := s.{{.Method}}(r.Context(), after, limit{{if .Named}}, owner{{end}}, signedIn(r))
 		if err != nil {
 			fail(w, err)
 			return

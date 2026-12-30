@@ -1,0 +1,5 @@
+check current entity.user has one entity.team
+create one entity.board with title, description?
+then link entity.board to current entity.team
+then link entity.board to current entity.user with role "admin"
+otherwise fail with "Join a team first"

@@ -40,7 +40,9 @@ type store struct {
 	Rules                              []blocker // rules a new record can break
 	PgErrors                           bool      // the store reads constraint names // another entity checks that this one exists
 	Table                              string
-	Getters                            []getter     // read this table's links
+	Getters                            []getter // read this table's links
+	Members                            []member
+	Joins                              []join
 	Setters                            []linkMethod // set them
 	Texts                              []linkMethod // read a value for a message
 	SignIn                             *signIn      // set on the entity that authenticates
@@ -86,6 +88,7 @@ type create struct {
 	Current               string // CurrentUserID, or empty when open to all
 	Checks                []check
 	Invariants            []invariant // the entity's rules
+	Members               []check     // memberships, checked once the links exist
 	Own                   []own       // links of the new record, from the session
 	Adds                  []add       // links set after saving
 	Tx                    bool
@@ -143,6 +146,8 @@ type check struct {
 	SentOptional       bool
 	Lookups            []lookup
 	Message            string // a Go expression
+	// The membership form asks the group's store about a pair.
+	Holds, Value, Group string // UserHasRole, "admin", the input's field
 }
 
 // invariant is a rule the service checks before saving.
@@ -151,6 +156,8 @@ type invariant struct {
 	Dep, Method string // reads the other record's link
 	ID, Want    string // whose link to read, and what it must equal
 	Message     string
+	// Holds is set for a membership rule. Value is what the pair must have.
+	Holds, Value string
 }
 
 type lookup struct{ Var, Dep, Method string }
@@ -304,7 +311,14 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 	// build turns one check into what the service template needs.
 	build := func(e *model.Entity, ch *model.Check, changes bool) check {
 		var one check
-		if ch.Record != nil {
+		if ch.Member != nil {
+			group := byName[ch.Member.Group]
+			one.Holds, one.Value = holds(m, ch.Member, get(group)), ch.Member.Value
+			one.Dep = use(e, group)
+			if ch.Named != nil {
+				one.Group = exported(ch.Named.Name + "-id")
+			}
+		} else if ch.Record != nil {
 			one.Record = read(e, *ch.Record, false)
 			one.Self = ch.Self
 			if !ch.Self {
@@ -358,7 +372,14 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		var out []invariant
 		for _, r := range e.Rules {
 			other := byName[r.Link.Target]
-			one := invariant{Dep: use(e, other), Method: read(other, r.Theirs, false), Message: r.Message}
+			one := invariant{Message: r.Message}
+			if r.Member != nil {
+				group := byName[r.Member.Group]
+				one.Holds, one.Value = holds(m, r.Member, get(group)), r.Member.Value
+				one.Dep = use(e, group)
+			} else {
+				one.Dep, one.Method = use(e, other), read(other, r.Theirs, false)
+			}
 			var when []string
 			value := func(ref model.Reference) string {
 				field := "record." + exported(ref.Name+"-id")
@@ -470,6 +491,10 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		for _, ch := range c.Checks {
 			// Lock the row only when this request goes on to change it.
 			changes := slices.ContainsFunc(c.Back, func(b model.Back) bool { return b.Reference.Name == ch.Mine.Name })
+			if ch.Member != nil {
+				out.Members = append(out.Members, build(e, ch, false))
+				continue
+			}
 			out.Checks = append(out.Checks, build(e, ch, changes))
 		}
 		for _, b := range c.Back {
@@ -477,6 +502,9 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			method := "Set" + exported(b.Reference.Name)
 			holder.Setters = append(holder.Setters, linkMethod{Rules: broken(m, m.SignIn, b.Reference.Name), Method: method, Query: fmt.Sprintf("UPDATE %s SET %s_id = $2 WHERE id = $1", holder.Table, snake(b.Reference.Name))})
 			out.Adds = append(out.Adds, add{method, use(e, m.SignIn)})
+		}
+		for _, j := range c.Joins {
+			out.Adds = append(out.Adds, joins(m, j, e, get(e)))
 		}
 
 		for _, r := range e.Rules {
@@ -609,7 +637,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 	}
 
 	reactions := react(m, stores, byName, get, use)
-	lists(m, byName, get, use, read)
+	lists(m, byName, get, use, read, build)
 	logs(m, byName, get, use)
 
 	var list []*store
@@ -618,6 +646,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			// Two scenarios can ask for the same method.
 			s.Getters = unrepeated(s.Getters, func(g getter) string { return g.Method })
 			s.Setters = unrepeated(s.Setters, func(l linkMethod) string { return l.Method })
+			s.Members = unrepeated(s.Members, func(x member) string { return x.Method })
 			s.Texts = unrepeated(s.Texts, func(l linkMethod) string { return l.Method })
 			s.PgErrors = s.Create != nil || s.Update != nil || s.Delete != nil && len(s.Delete.Blockers) > 0 ||
 				slices.ContainsFunc(s.Setters, func(l linkMethod) bool { return len(l.Rules) > 0 })
@@ -840,7 +869,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates)))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

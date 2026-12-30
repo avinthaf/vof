@@ -1,1 +1,3 @@
-get entity.tasks for current entity.team
+check current entity.user has role in entity.board
+get entity.tasks for entity.board
+otherwise fail with "You are not a member of this board."

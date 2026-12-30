@@ -17,17 +17,26 @@ type list struct {
 	Scan                []string
 	First, After        string // the query without and with a cursor
 	Default, Max        int
+	Named               string // the caller's key for the owner, such as boardId
+	Checks              []check
 	Cursor, Dates, Time bool
 }
 
 // lists adds the query behind each "get" file.
 func lists(m *model.Model, byName map[string]*model.Entity, get func(*model.Entity) *store,
 	use func(*model.Entity, *model.Entity) string,
-	read func(*model.Entity, model.Reference, bool) string) {
+	read func(*model.Entity, model.Reference, bool) string,
+	build func(*model.Entity, *model.Check, bool) check) {
 	for _, l := range m.Lists {
 		e := l.Entity
 		out := &list{Method: exported(l.Name), Path: "/" + e.Plural, Current: "current" + exported(m.SignIn.Name+"-id"),
 			Default: l.Default, Max: l.Max, Cursor: l.Cursor}
+		if l.Named {
+			out.Named = lower(l.Owner.Name + "-id")
+			for _, ch := range l.Checks {
+				out.Checks = append(out.Checks, build(e, ch, false))
+			}
+		}
 		if l.Through != nil {
 			out.Through = read(m.SignIn, *l.Through, false)
 			out.Dep = use(e, m.SignIn)

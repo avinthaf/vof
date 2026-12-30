@@ -120,6 +120,24 @@ func (a *app) insert(table string, values row) int64 {
 	return id
 }
 
+{{- if .Pairs}}
+// join puts two records together. A pair already there is left alone.
+func (a *app) join(table string, values row) {
+	a.t.Helper()
+	var columns, marks []string
+	var args []any
+	for _, column := range slices.Sorted(maps.Keys(values)) {
+		args = append(args, values[column])
+		columns = append(columns, column)
+		marks = append(marks, fmt.Sprintf("$%d", len(args)))
+	}
+	query := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON CONFLICT DO NOTHING", table,
+		strings.Join(columns, ", "), strings.Join(marks, ", "))
+	if _, err := a.db.Exec(context.Background(), query, args...); err != nil {
+		a.t.Fatalf("setting up %s: %v", table, err)
+	}
+}
+{{end}}
 // expectCount checks how many rows a query counts.
 func (a *app) expectCount(want int, query string, args ...any) {
 	a.t.Helper()

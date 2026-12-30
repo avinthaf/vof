@@ -1,0 +1,10 @@
+one entity.board has title with at most 100 characters
+one entity.board has one entity.team
+one entity.board may have description
+one entity.board may have many entity.users
+    with role as enums "admin", "member" with default "member"
+
+# Because the user entity also has the many relationship, the compiler knows to build a boards_users junction table
+# the with line species a field that needs to go into that table
+
+

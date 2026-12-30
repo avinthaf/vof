@@ -5,9 +5,12 @@ one entity.user has
     name with at most 100 characters, 
     unique email as email
 one entity.user may have one entity.team
+one entity.user may have many entity.boards
 one entity.user authenticates with email and password
 
 # name with at most... and unique email... could have been written in a single line
 # the indentation and breaking into separate lines should be supported for readability
+
+
 
 

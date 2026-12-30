@@ -10,7 +10,8 @@ import "strconv"
 //	order by entity.b.<field> descending
 type Get struct {
 	Entity        string // as written, usually the plural
-	Owner         string // the "current" entity
+	Owner         string // the entity whose records are listed
+	Named         bool   // the caller names the owner, instead of "current"
 	Via           string // which link to use, or empty
 	Default, Max  int    // 0 means not stated
 	Cursor        bool
@@ -23,27 +24,63 @@ type Get struct {
 
 // parseGet reads a whole "get" file. It holds one sentence with optional clauses.
 func parseGet(path, name string, all [][]token) (*Scenario, error) {
+	// "check" lines come before "get", and "otherwise" lines last.
+	s := &Scenario{Path: path, Name: name}
+	var fails []failLine
 	var tokens []token
 	for _, t := range all {
-		tokens = append(tokens, t...)
+		p := &sentence{path: path, tokens: t}
+		m := namedPattern.FindStringSubmatch(p.peek())
+		switch {
+		case m == nil && len(fails) > 0:
+			return nil, p.fail(`"otherwise" lines must be last`)
+		case m == nil:
+			tokens = append(tokens, t...)
+		default:
+			p.pos++
+			label := m[2]
+			if next := p.peek(); label == "" && len(next) > 2 && next[0] == '(' && next[len(next)-1] == ')' {
+				label = next[1 : len(next)-1]
+				p.pos++
+			}
+			var err error
+			if m[1] == "otherwise" {
+				err = p.otherwise(&fails, label, t[0].line)
+			} else if len(tokens) > 0 {
+				p.pos = 0
+				err = p.fail(`"check" goes before "get"`)
+			} else {
+				err = p.check(s, label, t[0].line)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := pair(path, s.Checks, fails); err != nil {
+		return nil, err
 	}
 	p := &sentence{path: path, tokens: tokens}
 	g := &Get{Line: tokens[0].line}
 	if err := p.get(g); err != nil {
 		return nil, err
 	}
-	return &Scenario{Path: path, Name: name, Line: g.Line, Get: g}, nil
+	s.Line, s.Get = g.Line, g
+	return s, nil
 }
 
 func (p *sentence) get(g *Get) error {
-	p.pos++ // "get"
+	if err := p.expect("get"); err != nil {
+		return err
+	}
 	var err error
 	if g.Entity, err = p.entity(); err != nil {
 		return err
 	}
-	if !p.accept("for", "current") {
-		return p.fail(`expected "for current entity.<name>"`)
+	if !p.accept("for") {
+		return p.fail(`expected "for current entity.<name>" or "for entity.<name>"`)
 	}
+	g.Named = !p.accept("current")
 	if g.Owner, err = p.entity(); err != nil {
 		return err
 	}

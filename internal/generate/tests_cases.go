@@ -26,6 +26,18 @@ func (s *scene) meet(c *model.Check, record *obj, body map[string]string, pass b
 		return to
 	}
 	switch {
+	case c.Member != nil:
+		// The request names the group. Passing needs the caller paired with it.
+		group := record.links[c.Named.Name]
+		if group == nil {
+			group = s.new(c.Named.Target)
+			record.links[c.Named.Name] = group
+		}
+		body[sentKey(*c.Named)] = s.ref(group)
+		if pass {
+			s.pair(c.Member, group, me)
+		}
+		return true
 	case c.Sent != nil:
 		want := mine()
 		if want == nil {
@@ -70,6 +82,8 @@ func sentKey(l model.Link) string {
 // describe names a test after the check that fails.
 func describe(c *model.Check) string {
 	switch {
+	case c.Member != nil:
+		return "NotIn" + exported(c.Member.Group)
 	case c.Sent != nil:
 		return "Other" + exported(c.Mine.Name) + "s" + exported(c.Sent.Name)
 	case c.Record != nil && c.Self:
@@ -120,7 +134,7 @@ func (w *writer) refused(s *scene, c *model.Check, status string) string {
 
 // statusOf is what a refusal answers.
 func statusOf(c *model.Check, creating bool) string {
-	if !creating && c.Record != nil && c.Self {
+	if c.Member != nil || !creating && c.Record != nil && c.Self {
 		return "403"
 	}
 	return "409"
@@ -327,6 +341,9 @@ func (w *writer) create(c *model.Create) {
 			}
 			w.prove(name+"_"+test, unusedKey(w, e, l.Name)...)
 		}
+		for _, j := range c.Joins {
+			add(pairIs(w.m, e, j, "made.id()", "me.id"), key("join"))
+		}
 		for _, o := range c.Own {
 			sent[o.Name] = true
 			add(linkIs(e, "made.id()", o.Name, s.ref(record.links[o.Name])), key("own", o.Name))
@@ -360,6 +377,17 @@ func (w *writer) create(c *model.Create) {
 	}
 
 	for i, check := range c.Checks {
+		if check.Member != nil {
+			w.outsiders(check, name, key, i, func() (*scene, *obj, string, bool) {
+				s := w.scene()
+				record, body, ok := w.arrange(s, c, i)
+				if !ok {
+					return nil, nil, "", false
+				}
+				return s, record.links[check.Named.Name], call(body), true
+			})
+			continue
+		}
 		s := w.scene()
 		_, body, ok := w.arrange(s, c, i)
 		if !ok {
@@ -436,6 +464,17 @@ func (w *writer) create(c *model.Create) {
 		}
 		s := w.scene()
 		record, body, ok := w.arrange(s, c, -1)
+		if rule.Member != nil {
+			if !ok || record.links[rule.Shared.Name] == nil {
+				w.cannot(key("rule", rule.Name), "no setup breaks it")
+				continue
+			}
+			// Someone who is not paired with the record's group.
+			body[sentKey(c.References[i])] = s.ref(s.new(rule.Link.Target))
+			s.add("%s.expect(409, %s)", call(body), exact(rule.Message))
+			w.test(s, name+"_Breaks"+exported(rule.Link.Name)+"Rule", "The entity's rule refuses it.", who == "me", key("rule", rule.Name))
+			continue
+		}
 		if ok && record.links[rule.Shared.Name] == nil {
 			record.links[rule.Shared.Name] = s.new(rule.Shared.Target)
 			ok = !slices.ContainsFunc(c.References, func(l model.Link) bool { return l.Name == rule.Shared.Name })
@@ -534,8 +573,15 @@ func (w *writer) changeOf(s *scene, record *obj, name string) (edit, bool) {
 	r := reference(e, name)
 	to := s.new(r.Target)
 	for _, rule := range e.Rules {
-		switch name {
-		case rule.Link.Name:
+		switch {
+		case rule.Member != nil && name == rule.Link.Name:
+			group := record.links[rule.Shared.Name]
+			if group == nil {
+				group = s.new(rule.Shared.Target)
+				record.links[rule.Shared.Name] = group
+			}
+			s.pair(rule.Member, group, to)
+		case name == rule.Link.Name:
 			shared := record.links[rule.Shared.Name]
 			if shared == nil {
 				shared = s.new(rule.Shared.Target)
@@ -544,7 +590,7 @@ func (w *writer) changeOf(s *scene, record *obj, name string) (edit, bool) {
 			if !set(to, rule.Theirs.Name, shared) {
 				return edit{}, false
 			}
-		case rule.Shared.Name:
+		case name == rule.Shared.Name:
 			if record.links[rule.Link.Name] != nil || !rule.Link.Optional {
 				return edit{}, false // both would have to change
 			}
@@ -620,6 +666,13 @@ func (w *writer) update(u *model.Update) {
 				}
 				return 1
 			})
+			// A name no block takes is an unknown key, whatever its value.
+			if x := outside[0]; ok && alone && !u.Sends(x) {
+				c, found, status = edit{key: lower(x), value: "1"}, true, "400"
+				if reference(e, x) != nil {
+					c.key = lower(x + "-id")
+				}
+			}
 			for _, x := range outside {
 				if ok && alone && !found {
 					if c, found = w.changeOf(s, record, x); found && !u.Sends(x) {
@@ -790,13 +843,14 @@ func (w *writer) update(u *model.Update) {
 		var other *obj
 		if target == rule.Link.Name {
 			other = s.new(rule.Link.Target)
-			ok = set(other, rule.Theirs.Name, s.new(rule.Shared.Target))
+			// A new record is in no pair, which already breaks a membership rule.
+			ok = rule.Member != nil || set(other, rule.Theirs.Name, s.new(rule.Shared.Target))
 		} else {
 			// Move the record away from what its link shares.
 			if record.links[rule.Link.Name] == nil {
 				to := s.new(rule.Link.Target)
 				record.links[rule.Link.Name] = to
-				ok = set(to, rule.Theirs.Name, record.links[rule.Shared.Name])
+				ok = rule.Member != nil || set(to, rule.Theirs.Name, record.links[rule.Shared.Name])
 			}
 			other = s.new(rule.Shared.Target)
 		}
@@ -937,12 +991,21 @@ func (w *writer) list(l *model.List) {
 	e, n, name := l.Entity, l.Name, exported(l.Name)
 	path := "/" + e.Plural
 	key := func(part string) string { return id("list", n, part) }
+	with := func(parts ...any) string { return id(append([]any{"list", n}, parts...)...) }
 
 	// mine arranges n records that the caller should see.
+	var group *obj // the record a named list is under
 	mine := func(n int) (*scene, []*obj) {
 		s := w.scene()
 		owner := s.me
-		if l.Through != nil {
+		switch {
+		case l.Named:
+			group = s.new(l.Owner.Target)
+			owner = group
+			for _, c := range l.Checks {
+				s.pair(c.Member, group, s.me)
+			}
+		case l.Through != nil:
 			owner = s.new(l.Through.Target)
 			s.me.links[l.Through.Name] = owner
 		}
@@ -961,29 +1024,56 @@ func (w *writer) list(l *model.List) {
 		self = 1
 	}
 
-	w.ordered(l, mine, self)
+	// to is the Go expression for the list's path, with these query values.
+	to := func(s *scene, query string) string {
+		if !l.Named {
+			if query != "" {
+				query = "?" + query
+			}
+			return strconv.Quote(path + query)
+		}
+		if query != "" {
+			query = "&" + query
+		}
+		return fmt.Sprintf("fmt.Sprintf(%q, %s)", path+"?"+lower(l.Owner.Name+"-id")+"=%d"+query, s.ref(group))
+	}
+
+	w.ordered(l, mine, self, to)
 
 	s, records := mine(2)
 	stranger := s.new(e.Name)
 	if stranger.links[l.Owner.Name] = s.new(l.Owner.Target); l.Owner.Target == w.m.SignIn.Name {
 		s.keep(stranger)
 	}
-	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", holding(l, 2+self))
+	s.add("got := a.call(me, \"GET\", %s, nil).expect(200).ids()", to(s, holding(l, 2+self)))
 	s.add("if len(got) != %d || !slices.Contains(got, %s) || !slices.Contains(got, %s) || slices.Contains(got, %s) {\n\t\tt.Errorf(\"listed %%v\", got)\n\t}",
 		2+self, s.ref(records[0]), s.ref(records[1]), s.ref(stranger))
 	w.test(s, name+"_OnlyMine", "The list holds the caller's records and no others.", true, key("mine"))
 
+	if l.Named {
+		for i, check := range l.Checks {
+			w.outsiders(check, name, with, i, func() (*scene, *obj, string, bool) {
+				s := w.scene()
+				group = s.new(l.Owner.Target)
+				return s, group, fmt.Sprintf("a.call(me, \"GET\", %s, nil)", to(s, "")), true
+			})
+		}
+		s, _ = mine(0)
+		s.add("a.call(me, \"GET\", %q, nil).expect(400)", path)
+		w.test(s, name+"_No"+exported(l.Owner.Name), "The caller must name one.", true, key("named"))
+	}
+
 	s, _ = mine(1)
-	s.add("a.call(nil, \"GET\", %q, nil).expect(401)", path)
+	s.add("a.call(nil, \"GET\", %s, nil).expect(401)", to(s, ""))
 	w.test(s, name+"_SignedOut", "Signed out is refused.", false, key("signed-out"))
 
 	s, _ = mine(0)
-	s.add("a.call(me, \"GET\", %q, nil).expect(200)", fmt.Sprintf("%s?pageSize=%d", path, l.Max))
-	s.add("a.call(me, \"GET\", %q, nil).expect(400)", fmt.Sprintf("%s?pageSize=%d", path, l.Max+1))
+	s.add("a.call(me, \"GET\", %s, nil).expect(200)", to(s, fmt.Sprintf("pageSize=%d", l.Max)))
+	s.add("a.call(me, \"GET\", %s, nil).expect(400)", to(s, fmt.Sprintf("pageSize=%d", l.Max+1)))
 	w.test(s, name+"_PageTooBig", "More than the most allowed.", true, key("most"))
 
 	s, _ = mine(l.Default + 1 - self)
-	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", path)
+	s.add("got := a.call(me, \"GET\", %s, nil).expect(200).ids()", to(s, ""))
 	s.add("if len(got) != %d {\n\t\tt.Errorf(\"a page held %%d\", len(got))\n\t}", l.Default)
 	w.test(s, name+"_DefaultPage", "Without a size, the usual number comes back.", true, key("default"))
 
@@ -993,9 +1083,9 @@ func (w *writer) list(l *model.List) {
 			return
 		}
 		s, _ = mine(3)
-		s.add("first := a.call(me, \"GET\", %q, nil).expect(200)", path+"?pageSize=2")
+		s.add("first := a.call(me, \"GET\", %s, nil).expect(200)", to(s, "pageSize=2"))
 		s.add("cursor, _ := first.body[\"nextCursor\"].(string)")
-		s.add("rest := a.call(me, \"GET\", %q+cursor, nil).expect(200)", path+"?pageSize=2&cursor=")
+		s.add("rest := a.call(me, \"GET\", %s+cursor, nil).expect(200)", to(s, "pageSize=2&cursor="))
 		s.add("seen := append(first.ids(), rest.ids()...)")
 		s.add("slices.Sort(seen)")
 		s.add("if len(first.ids()) != 2 || len(seen) != %d || len(slices.Compact(seen)) != %d {\n\t\tt.Errorf(\"pages held %%v\", seen)\n\t}",
@@ -1004,17 +1094,17 @@ func (w *writer) list(l *model.List) {
 	}
 }
 
-// holding is the path to one page that fits n records.
+// holding is the query for a page that fits n records.
 func holding(l *model.List, n int) string {
-	path := "/" + l.Entity.Plural
 	if l.Default < n {
-		path += fmt.Sprintf("?pageSize=%d", min(n, l.Max))
+		return fmt.Sprintf("pageSize=%d", min(n, l.Max))
 	}
-	return path
+	return ""
 }
 
 // ordered checks that a list comes back in the order its file states.
-func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj), self int) {
+func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj), self int,
+	to func(*scene, string) string) {
 	proof := id("list", l.Name, "order")
 	if l.Max < 3+self {
 		w.cannot(proof, "the page is too small to show an order")
@@ -1055,7 +1145,7 @@ func (w *writer) ordered(l *model.List, mine func(int) (*scene, []*obj), self in
 	for _, o := range lowest {
 		want = append(want, s.ref(o))
 	}
-	s.add("got := a.call(me, \"GET\", %q, nil).expect(200).ids()", holding(l, len(want)))
+	s.add("got := a.call(me, \"GET\", %s, nil).expect(200).ids()", to(s, holding(l, len(want))))
 	s.add("if want := []int64{%s}; !slices.Equal(got, want) {\n\t\tt.Errorf(\"listed %%v, want %%v\", got, want)\n\t}", strings.Join(want, ", "))
 	w.test(s, exported(l.Name)+"_InOrder", "The list is sorted as the file says.", true, proof)
 }

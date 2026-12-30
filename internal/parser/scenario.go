@@ -50,6 +50,7 @@ type DeleteLine struct {
 // Check is one of three forms:
 //
 //	check current entity.a has no|one entity.b
+//	check current entity.a has <field> ["value"] in entity.b
 //	check <link> belongs to current entity.b
 //	check entity.a belongs to current entity.b [via entity.a.<link>]
 type Check struct {
@@ -60,6 +61,8 @@ type Check struct {
 	Via     string // which of the record's links to read
 	Target  string
 	Absent  bool   // true for "no"
+	Field   string // the membership form: what the caller must have
+	Value   string // empty when any value will do
 	Message string // from the matching "otherwise"
 	Line    int
 }
@@ -83,7 +86,13 @@ type LinkLine struct {
 	Left, Right End
 	ViaEntity   string
 	Via         string // the link name, or empty
+	With        []Set  // values kept with a many-to-many link
 	Line        int
+}
+
+// Set reads: with <field> "value"
+type Set struct {
+	Field, Value string
 }
 
 // End is one side of a link.
@@ -109,7 +118,7 @@ func ParseScenario(path, src string) (*Scenario, error) {
 		return nil, fmt.Errorf("%s: the file is empty", path)
 	}
 
-	if all[0][0].text == "get" {
+	if slices.ContainsFunc(all, func(t []token) bool { return t[0].text == "get" }) {
 		return parseGet(path, name, all)
 	}
 	if all[0][0].text == "when" {
@@ -297,7 +306,9 @@ func (p *sentence) check(s *Scenario, name string, line int) error {
 		}
 		c.Absent = p.accept("no")
 		if !c.Absent && !p.accept("one") {
-			return p.fail(`expected "no" or "one"`)
+			if c.Field, c.Value, err = p.holding(); err != nil {
+				return err
+			}
 		}
 	default:
 		if strings.HasPrefix(p.peek(), "entity.") {
@@ -443,6 +454,23 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 			return p.fail("expected entity.<name>.<link>")
 		}
 		p.pos++
+	}
+	if p.accept("with") {
+		for {
+			set := Set{Field: p.peek()}
+			if !namePattern.MatchString(set.Field) {
+				return p.fail("expected a field name")
+			}
+			p.pos++
+			var ok bool
+			if set.Value, ok = p.quoted(); !ok {
+				return p.fail(`expected a value in "quotes"`)
+			}
+			l.With = append(l.With, set)
+			if !p.accept(",") && !p.accept("and") {
+				break
+			}
+		}
 	}
 	s.Links = append(s.Links, l)
 	return p.end()

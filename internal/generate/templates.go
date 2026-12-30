@@ -57,6 +57,7 @@ type {{.Name}}Store interface {
 {{- range .Setters}}
 	{{.Method}}(ctx context.Context, id, linked int64) error
 {{- end}}
+{{- template "member-contracts" .}}
 {{- if .Exists}}
 	Exists(ctx context.Context, id int64) (bool, error)
 {{- end}}
@@ -92,7 +93,7 @@ type {{.Method}}Store interface {
 package dal
 
 import (
-{{- if or .Create .Update .SignIn .Getters .Texts .Setters .Delete .Exists .Inserts}}
+{{- if or .Create .Update .SignIn .Getters .Texts .Setters .Delete .Exists .Inserts .Members}}
 	"context"
 {{- end}}
 {{- if or .Create .Update .SignIn .Getters .Texts .Delete .PgErrors}}
@@ -222,7 +223,7 @@ func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id, linked int64) err
 {{- end}}
 	return err
 }
-{{end}}{{- with .Update}}
+{{end}}{{- template "member-queries" .}}{{- with .Update}}
 // Find reads the record and holds it until the request ends.
 func (s *{{$.Name}}Store) Find(ctx context.Context, id int64) (domain.{{$.Name}}, bool, error) {
 	record := domain.{{$.Name}}{ID: id}
@@ -528,6 +529,19 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 	}
 {{- end}}
 {{end}}
+{{- range .Create.Members}}
+	if held, err := s.{{.Dep}}.{{.Holds}}(ctx, in.{{.Group}}, in.{{$.Create.Current}}, {{printf "%q" .Value}}); err != nil {
+		return record, err
+	} else if !held {
+{{- range .Lookups}}
+		{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}})
+		if err != nil {
+			return record, err
+		}
+{{- end}}
+		return record, domain.Forbidden({{.Message}})
+	}
+{{- end}}
 {{- template "invariants" .Create.Invariants}}
 {{- if .Create.Password}}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
@@ -571,6 +585,16 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 {{define "invariants"}}{{- range .}}
 	// The row stays locked until saved, so it cannot move meanwhile.
 	{{if .When}}if {{.When}} {{end}}{
+{{- if .Holds}}
+		held, err := s.{{.Dep}}.{{.Holds}}(ctx, {{.Want}}, {{.ID}}, {{printf "%q" .Value}})
+		if err != nil {
+			return record, err
+		}
+		if !held {
+			return record, domain.Conflict({{printf "%q" .Message}})
+		}
+	}
+{{- else}}
 		theirs, err := s.{{.Dep}}.{{.Method}}(ctx, {{.ID}})
 		if err != nil {
 			return record, err
@@ -579,6 +603,7 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 			return record, domain.Conflict({{printf "%q" .Message}})
 		}
 	}
+{{- end}}
 {{- end}}{{end}}
 
 {{define "service-delete"}}package service

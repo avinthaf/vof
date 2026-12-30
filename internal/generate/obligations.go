@@ -152,6 +152,14 @@ func obligations(m *model.Model) *ledger {
 		}
 		for i, check := range c.Checks {
 			l.need(id("create", n, "check", i), at(c.Path, check.Line), "%s: this check refuses with its message", n)
+			if check.Member != nil {
+				if _, ok := otherValue(check.Member); ok {
+					l.need(id("create", n, "wrong", i), at(c.Path, check.Line), "%s: only %q passes", n, check.Member.Value)
+				}
+			}
+		}
+		for _, j := range c.Joins {
+			l.need(id("create", n, "join"), at(c.Path, j.Line), "%s pairs the new %s with the caller", n, words(e.Name))
 		}
 		for _, o := range c.Own {
 			l.need(id("create", n, "own", o.Name), at(c.Path, o.Line), "%s links the new record's %s", n, o.Name)
@@ -296,6 +304,15 @@ func obligations(m *model.Model) *ledger {
 	for _, list := range m.Lists {
 		n := list.Name
 		here := at(list.Path, list.Line)
+		if list.Named {
+			l.need(id("list", n, "named"), here, "%s needs the caller to name one", n)
+		}
+		for i, check := range list.Checks {
+			l.need(id("list", n, "check", i), at(list.Path, check.Line), "%s: this check refuses with its message", n)
+			if _, ok := otherValue(check.Member); ok {
+				l.need(id("list", n, "wrong", i), at(list.Path, check.Line), "%s: only %q passes", n, check.Member.Value)
+			}
+		}
 		or := func(line int) string {
 			if line == 0 {
 				return here
@@ -409,6 +426,11 @@ func (l *ledger) unused(m *model.Model, entity map[string]*model.Entity) {
 		}
 	}
 	for _, link := range m.ManyToMany {
+		if slices.ContainsFunc(m.Creates, func(c *model.Create) bool {
+			return slices.ContainsFunc(c.Joins, func(j model.Join) bool { return j.Pair.A == link.A && j.Pair.B == link.B })
+		}) {
+			continue
+		}
 		l.never(id("unused", link.A, link.B), link.A+".entity.vf", "entity.%s and entity.%s have many of each other", link.A, link.B)
 	}
 }

@@ -52,7 +52,10 @@ type Rule struct {
 	Link    Reference // on this entity
 	Shared  Reference // on this entity
 	Theirs  Reference // on Link's target
-	Line    int
+	// Member is set for "has <field> in": Link's record must be paired
+	// with the Shared record. Theirs is then unused.
+	Member *Membership
+	Line   int
 }
 
 // Reference points from one entity to another.
@@ -68,8 +71,26 @@ type Reference struct {
 
 // ManyToMany links two entities in both directions.
 type ManyToMany struct {
-	A, B         string // A sorts before B
-	NeedA, NeedB bool   // that side states "has many"
+	A, B         string         // A sorts before B
+	NeedA, NeedB bool           // that side states "has many"
+	Fields       []parser.Field // kept with each pair
+	Path         string         // where Fields were stated
+}
+
+// Membership is a condition on a many-to-many pair.
+type Membership struct {
+	Pair  ManyToMany
+	Group string // the side whose record is named
+	Field string
+	Value string // empty when any value will do
+}
+
+// Other is the side of the pair that is not the group.
+func (s *Membership) Other() string {
+	if s.Pair.A == s.Group {
+		return s.Pair.B
+	}
+	return s.Pair.A
 }
 
 // Email addresses get this limit unless the file sets one.
@@ -89,6 +110,7 @@ type builder struct {
 	one      map[pair][]claim  // "from has one to", once per link name
 	many     map[pair]claim    // "from has many to"
 	links    map[pair]bool
+	carried  map[pair]ManyToMany // keyed like links
 	errs     []error
 	warnings []string
 }
@@ -104,6 +126,7 @@ func Build(files []*parser.File) (*Model, []string, error) {
 		one:      map[pair][]claim{},
 		many:     map[pair]claim{},
 		links:    map[pair]bool{},
+		carried:  map[pair]ManyToMany{},
 	}
 	b.addEntities(files)
 	b.addRelations(files)
@@ -257,11 +280,15 @@ func (b *builder) resolve() {
 	for _, key := range sortedPairs(b.many) {
 		c := b.many[key]
 		back := pair{key.to, key.from}
-		if _, ok := b.many[back]; ok {
+		if other, ok := b.many[back]; ok {
 			if key.from < key.to {
 				b.links[key] = true
+				b.carry(key, c, other)
 			}
 			continue
+		}
+		if len(c.With) > 0 {
+			b.fail(c.at, `"with" needs both sides to say "many" of each other`)
 		}
 		if _, ok := b.one[back]; ok {
 			continue // one-to-many, already added above
@@ -281,6 +308,80 @@ func (b *builder) resolve() {
 	for _, e := range b.entities {
 		b.checkNames(e)
 	}
+}
+
+// carry keeps the values stated with one side of a many-to-many link.
+func (b *builder) carry(key pair, first, second claim) {
+	if len(first.With) > 0 && len(second.With) > 0 {
+		b.fail(second.at, `state "with" on one side only, see %s`, first.at)
+		return
+	}
+	said := first
+	if len(second.With) > 0 {
+		said = second
+	}
+	link := ManyToMany{A: key.from, B: key.to, Path: strings.TrimSuffix(said.at, fmt.Sprintf(":%d", said.Line))}
+	seen := map[string]bool{key.from + "-id": true, key.to + "-id": true}
+	for _, field := range said.With {
+		at := fmt.Sprintf("%s:%d", link.Path, field.Line)
+		if seen[field.Name] {
+			b.fail(at, "%q is used twice", field.Name)
+			continue
+		}
+		seen[field.Name] = true
+		if field.Unique {
+			b.fail(at, `"unique" is not supported after "with" yet`)
+		}
+		b.checkLimits(at, &field)
+		if field.Default != nil && field.Type == "enums" && !slices.Contains(field.Values, *field.Default) {
+			b.fail(at, "the default %q is not one of the values of %q", *field.Default, field.Name)
+		}
+		link.Fields = append(link.Fields, field)
+	}
+	if len(said.With) == 0 {
+		link.Path = ""
+	}
+	b.carried[key] = link
+}
+
+// member checks "has <field> [value] in" between two entities.
+func (b *builder) member(at, member, group, field, value string) (*Membership, bool) {
+	key := pair{min(member, group), max(member, group)}
+	link, ok := b.carried[key]
+	if !ok {
+		b.fail(at, "entity.%s and entity.%s need \"many\" of each other", member, group)
+		return nil, false
+	}
+	out := &Membership{Pair: link, Group: group, Field: field, Value: value}
+	if err := out.valid(); err != nil {
+		b.fail(at, "%v", err)
+		return nil, false
+	}
+	return out, true
+}
+
+// valid makes sure the field exists and can hold the value.
+func (s *Membership) valid() error {
+	i := slices.IndexFunc(s.Pair.Fields, func(f parser.Field) bool { return f.Name == s.Field })
+	if i < 0 {
+		return fmt.Errorf("the link between entity.%s and entity.%s has no %q: add it after \"with\"", s.Pair.A, s.Pair.B, s.Field)
+	}
+	return fits(s.Pair.Fields[i], s.Value)
+}
+
+// fits reports whether a written value can be stored in a field.
+func fits(f parser.Field, value string) error {
+	switch {
+	case value == "":
+		return nil
+	case f.Type == "enums" && !slices.Contains(f.Values, value):
+		return fmt.Errorf("%q is not one of the values of %q", value, f.Name)
+	case f.Type != "enums" && f.Type != "text":
+		return fmt.Errorf("writing a %s value here is not supported yet", f.Type)
+	case f.AtMost != nil && len([]rune(value)) > *f.AtMost, f.AtLeast != nil && len([]rune(value)) < *f.AtLeast:
+		return fmt.Errorf("%q does not fit the limits of %q", value, f.Name)
+	}
+	return nil
 }
 
 // requireMany marks the links that "has many" says must not be empty.
@@ -371,6 +472,26 @@ func (b *builder) addRules(files []*parser.File) {
 			}
 			rule := Rule{Name: r.Name, Message: r.Message, Link: e.References[i], Line: r.Line}
 			target := b.entities[rule.Link.Target]
+			if r.Field != "" {
+				var found []Reference
+				for _, x := range e.References {
+					if x.Target == r.Other {
+						found = append(found, x)
+					}
+				}
+				if len(found) != 1 {
+					b.fail(at, "entity.%s needs exactly one link to entity.%s", e.Name, r.Other)
+					continue
+				}
+				rule.Shared = found[0]
+				member, ok := b.member(at, rule.Link.Target, r.Other, r.Field, r.Value)
+				if !ok {
+					continue
+				}
+				rule.Member = member
+				e.Rules = append(e.Rules, rule)
+				continue
+			}
 			ok := true
 			for _, side := range []struct {
 				from *Entity
@@ -412,11 +533,10 @@ func (b *builder) model() *Model {
 	}
 	slices.SortFunc(m.Entities, func(x, y *Entity) int { return cmp.Compare(x.Name, y.Name) })
 	for _, key := range sortedPairs(b.links) {
-		m.ManyToMany = append(m.ManyToMany, ManyToMany{
-			A: key.from, B: key.to,
-			NeedA: !b.many[key].Optional,
-			NeedB: !b.many[pair{key.to, key.from}].Optional,
-		})
+		link := b.carried[key]
+		link.NeedA = !b.many[key].Optional
+		link.NeedB = !b.many[pair{key.to, key.from}].Optional
+		m.ManyToMany = append(m.ManyToMany, link)
 	}
 	return m
 }

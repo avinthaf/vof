@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"vof/internal/model"
+	"vof/internal/parser"
 )
 
 var sqlTypes = map[string]string{
@@ -124,31 +125,7 @@ func migration(m *model.Model) string {
 
 		for _, f := range e.Fields {
 			col := ident(f.Name)
-			def := sqlTypes[f.Type]
-			if f.AtMost != nil {
-				def = fmt.Sprintf("varchar(%d)", *f.AtMost)
-			}
-			if !f.Optional {
-				def += " NOT NULL"
-			}
-			if f.Default != nil {
-				value := quoteSQL(*f.Default)
-				if f.Type == "datetime" {
-					value = "now()"
-				}
-				def += " DEFAULT " + value
-			}
-			if f.Type == "enums" {
-				var values []string
-				for _, v := range f.Values {
-					values = append(values, quoteSQL(v))
-				}
-				def += fmt.Sprintf(" CHECK (%s IN (%s))", col, strings.Join(values, ", "))
-			}
-			if f.AtLeast != nil {
-				def += fmt.Sprintf(" CHECK (char_length(%s) >= %d)", col, *f.AtLeast)
-			}
-			columns = append(columns, column{col, def, ""})
+			columns = append(columns, column{col, fieldColumn(f), ""})
 
 			if f.Unique {
 				value := col
@@ -200,6 +177,9 @@ func migration(m *model.Model) string {
 		for _, e := range []*model.Entity{a, b} {
 			columns = append(columns, column{snake(e.Name) + "_id",
 				fmt.Sprintf("bigint NOT NULL REFERENCES %s (id) ON DELETE CASCADE", ident(e.Plural)), ""})
+		}
+		for _, f := range link.Fields {
+			columns = append(columns, column{ident(f.Name), fieldColumn(f), ""})
 		}
 		tables = append(tables, table(name, columns,
 			fmt.Sprintf("PRIMARY KEY (%s, %s)", columns[0].name, columns[1].name)))
@@ -280,6 +260,18 @@ func migration(m *model.Model) string {
 	var rules strings.Builder
 	for _, e := range sorted {
 		for _, r := range e.Rules {
+			name := ruleConstraint(e, r)
+			if r.Member != nil {
+				// The pair table proves membership. A wanted value is checked in Go.
+				if r.Member.Value == "" {
+					table, _, _ := pairTable(m, r.Member.Pair)
+					fmt.Fprintf(&rules, "-- %s ENTITY %s\nALTER TABLE %s ADD CONSTRAINT %s\n    FOREIGN KEY (%s_id, %s_id) REFERENCES %s (%s_id, %s_id);\n",
+						strings.ToUpper(e.Name), r.Name, ident(e.Plural), name,
+						snake(r.Shared.Name), snake(r.Link.Name), table, snake(r.Member.Group), snake(r.Member.Other()))
+					unlinks = append(unlinks, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;\n", ident(e.Plural), name))
+				}
+				continue
+			}
 			target := byName[r.Link.Target]
 			shared, theirs := snake(r.Shared.Name)+"_id", snake(r.Theirs.Name)+"_id"
 			key := limited(fmt.Sprintf("%s_id_%s_key", snake(target.Plural), theirs))
@@ -288,7 +280,6 @@ func migration(m *model.Model) string {
 				fmt.Fprintf(&rules, "ALTER TABLE %s ADD CONSTRAINT %s UNIQUE (id, %s);\n",
 					ident(target.Plural), key, theirs)
 			}
-			name := ruleConstraint(e, r)
 			fmt.Fprintf(&rules, "-- %s ENTITY %s\nALTER TABLE %s ADD CONSTRAINT %s\n    FOREIGN KEY (%s_id, %s) REFERENCES %s (id, %s);\n",
 				strings.ToUpper(e.Name), r.Name, ident(e.Plural), name,
 				snake(r.Link.Name), shared, ident(target.Plural), theirs)
@@ -301,6 +292,36 @@ func migration(m *model.Model) string {
 
 	slices.Reverse(drops)
 	return up + "\n-- +goose Down\n" + strings.Join(unlinks, "") + strings.Join(drops, "")
+}
+
+// fieldColumn is the column definition of one field.
+func fieldColumn(f parser.Field) string {
+	col := ident(f.Name)
+	def := sqlTypes[f.Type]
+	if f.AtMost != nil {
+		def = fmt.Sprintf("varchar(%d)", *f.AtMost)
+	}
+	if !f.Optional {
+		def += " NOT NULL"
+	}
+	if f.Default != nil {
+		value := quoteSQL(*f.Default)
+		if f.Type == "datetime" {
+			value = "now()"
+		}
+		def += " DEFAULT " + value
+	}
+	if f.Type == "enums" {
+		var values []string
+		for _, v := range f.Values {
+			values = append(values, quoteSQL(v))
+		}
+		def += fmt.Sprintf(" CHECK (%s IN (%s))", col, strings.Join(values, ", "))
+	}
+	if f.AtLeast != nil {
+		def += fmt.Sprintf(" CHECK (char_length(%s) >= %d)", col, *f.AtLeast)
+	}
+	return def
 }
 
 // ruleConstraint names the foreign key that keeps a rule.

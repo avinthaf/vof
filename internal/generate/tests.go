@@ -30,7 +30,9 @@ type scene struct {
 	all  []*obj
 	me   *obj
 	used map[*obj]bool
-	body []string // the test's lines after setup
+	// pairs are rows of many-to-many tables.
+	pairs []*paired
+	body  []string // the test's lines after setup
 }
 
 // writer derives the tests from the model.
@@ -85,6 +87,18 @@ func (s *scene) keep(o *obj) bool {
 		if theirs == nil {
 			continue
 		}
+		if r.Member != nil {
+			group := o.links[r.Shared.Name]
+			if group == nil {
+				if _, decided := o.links[r.Shared.Name]; decided {
+					return false
+				}
+				group = s.new(r.Shared.Target)
+				o.links[r.Shared.Name] = group
+			}
+			s.pair(r.Member, group, theirs)
+			continue
+		}
 		shared := o.links[r.Shared.Name]
 		if shared == nil {
 			if _, decided := o.links[r.Shared.Name]; decided {
@@ -120,6 +134,17 @@ func (s *scene) setup(signIn bool) []string {
 	var lines []string
 	done := map[*obj]bool{}
 	var emit func(o *obj)
+	joined := map[*paired]bool{}
+	join := func(p *paired) {
+		if joined[p] {
+			return
+		}
+		joined[p] = true
+		row := s.pairRow(p)
+		emit(p.a)
+		emit(p.b)
+		lines = append(lines, "a.join("+row+")")
+	}
 	emit = func(o *obj) {
 		if done[o] {
 			return
@@ -131,6 +156,18 @@ func (s *scene) setup(signIn bool) []string {
 			if to := o.links[link]; to != nil {
 				values[snake(link)+"_id"] = s.ref(to) // marks it used first
 				emit(to)
+			}
+		}
+		// A rule's pair must be there before the record that relies on it.
+		for _, r := range o.entity.Rules {
+			group, member := o.links[r.Shared.Name], o.links[r.Link.Name]
+			if r.Member == nil || group == nil || member == nil {
+				continue
+			}
+			for _, p := range []*paired{s.paired(group, member), s.paired(member, group)} {
+				if p != nil {
+					join(p)
+				}
 			}
 		}
 		made := fmt.Sprintf("a.new%s(%s)", exported(o.entity.Name), literal(values))
@@ -148,6 +185,10 @@ func (s *scene) setup(signIn bool) []string {
 			lines = append(lines, o.name+"\x00"+made)
 		}
 	}
+	// A pair names its records, so they need variables.
+	for _, p := range s.pairs {
+		s.pairRow(p)
+	}
 	// Records nothing points at still need making.
 	for _, o := range s.all {
 		if o != s.me {
@@ -156,6 +197,9 @@ func (s *scene) setup(signIn bool) []string {
 	}
 	if s.me != nil {
 		emit(s.me)
+	}
+	for _, p := range s.pairs {
+		join(p)
 	}
 	for i, line := range lines {
 		name, made, ok := strings.Cut(line, "\x00")
@@ -345,11 +389,26 @@ func (w *writer) factory(e *model.Entity) string {
 		}
 		with := "nil"
 		for _, rule := range e.Rules {
-			if rule.Link.Name == r.Name {
+			if rule.Link.Name == r.Name && rule.Member == nil {
 				with = fmt.Sprintf("row{%q: values[%q]}", snake(rule.Theirs.Name)+"_id", snake(rule.Shared.Name)+"_id")
 			}
 		}
 		missing(snake(r.Name)+"_id", fmt.Sprintf("a.new%s(%s)", exported(r.Target), with))
+	}
+	// A required link with a membership rule needs its pair first.
+	for _, rule := range e.Rules {
+		if rule.Member == nil || rule.Link.Optional {
+			continue
+		}
+		table, a, b := pairTable(w.m, rule.Member.Pair)
+		columns := map[string]string{rule.Member.Group: snake(rule.Shared.Name), rule.Member.Other(): snake(rule.Link.Name)}
+		row := pairValues(rule.Member.Pair)
+		if rule.Member.Value != "" {
+			row[ident(rule.Member.Field)] = strconv.Quote(rule.Member.Value)
+		}
+		row[snake(a.Name)+"_id"] = fmt.Sprintf("values[%q]", columns[a.Name]+"_id")
+		row[snake(b.Name)+"_id"] = fmt.Sprintf("values[%q]", columns[b.Name]+"_id")
+		fmt.Fprintf(&out, "\ta.join(%q, %s)\n", table, literal(row))
 	}
 	fmt.Fprintf(&out, "\treturn a.insert(%q, values)\n}\n", ident(e.Plural))
 	return out.String()
@@ -443,7 +502,8 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 	data := struct {
 		Module, SignIn, Field, Table, Key string
 		Factories                         []string
-	}{Module: module}
+		Pairs                             bool
+	}{Module: module, Pairs: len(m.ManyToMany) > 0}
 	if e := m.SignIn; e != nil {
 		data.SignIn, data.Field, data.Table, data.Key = words(e.Name), ident(e.SignIn), ident(e.Plural), lower(e.SignIn)
 	}

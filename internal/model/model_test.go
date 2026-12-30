@@ -1,6 +1,7 @@
 package model
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -54,7 +55,7 @@ func TestManyToManyAndDeleteRule(t *testing.T) {
 		"user": "one entity.user has many entity.teams",
 		"team": "one entity.team has many entity.users",
 	})
-	if err != nil || len(m.ManyToMany) != 1 || m.ManyToMany[0] != (ManyToMany{A: "team", B: "user", NeedA: true, NeedB: true}) {
+	if err != nil || len(m.ManyToMany) != 1 || !reflect.DeepEqual(m.ManyToMany[0], ManyToMany{A: "team", B: "user", NeedA: true, NeedB: true}) {
 		t.Fatal(m, err)
 	}
 }

@@ -23,12 +23,20 @@ type Create struct {
 	Checks     []*Check
 	Own        []Own  // links on the new record, filled from the session
 	Back       []Back // links on the signed-in record, set afterwards
+	Joins      []Join // pairs made with the signed-in record, afterwards
+}
+
+// Join pairs the new record with the signed-in one.
+type Join struct {
+	Pair ManyToMany
+	With []parser.Set // the values stated for the pair
+	Line int
 }
 
 // NeedsSignIn reports whether the request uses "current".
 func (c *Create) NeedsSignIn() bool {
 	// A logged creation records who did it.
-	return c.Entity.LogCreation || len(c.Checks)+len(c.Own)+len(c.Back) > 0
+	return c.Entity.LogCreation || len(c.Checks)+len(c.Own)+len(c.Back)+len(c.Joins) > 0
 }
 
 // Field is an entity field as this request receives it.
@@ -111,8 +119,11 @@ type Check struct {
 	Mine   Reference
 	Absent bool // fail when the link is already set
 	// The "belongs to" form compares a sent link with Mine.
-	Sent    *Link
-	Theirs  Reference // the sent record's link to the same entity
+	Sent   *Link
+	Theirs Reference // the sent record's link to the same entity
+	// The "has <field> in" form: the caller must be paired with a named record.
+	Member  *Membership
+	Named   *Link // the sent link that names the record, or nil for a list
 	Message []Part
 	Line    int
 }
@@ -390,6 +401,13 @@ func (m *Model) through(name string) (*Reference, error) {
 	return &found[0], nil
 }
 
+func signInName(m *Model) string {
+	if m.SignIn == nil {
+		return ""
+	}
+	return m.SignIn.Name
+}
+
 // links works out what each "link" line sets.
 func (m *Model) links(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
 	for _, l := range s.Links {
@@ -402,8 +420,25 @@ func (m *Model) links(s *parser.Scenario, c *Create, fail func(int, string, ...a
 			fresh, current = l.Right, l.Left
 		}
 		path, err := m.through(current.Entity)
+		if pair := m.pairing(fresh.Entity, current.Entity); pair != nil {
+			switch {
+			case m.SignIn == nil || current.Entity != m.SignIn.Name:
+				fail(l.Line, "only \"current\" entity.%s can be linked this way yet", cmp.Or(signInName(m), "user"))
+			case l.Via != "":
+				fail(l.Line, "a many-to-many link has no \"via\"")
+			default:
+				if err := m.join(c, *pair, l); err != nil {
+					fail(l.Line, "%v", err)
+				}
+			}
+			continue
+		}
 		if err != nil {
 			fail(l.Line, "%v", err)
+			continue
+		}
+		if len(l.With) > 0 {
+			fail(l.Line, "\"with\" only works on a many-to-many link")
 			continue
 		}
 
@@ -541,6 +576,18 @@ func camel(name string) string {
 func (m *Model) checks(s *parser.Scenario, c *Create, gone *Entity, fail func(int, string, ...any)) {
 	for _, check := range s.Checks {
 		out := &Check{Absent: check.Absent, Line: check.Line}
+		if check.Field != "" {
+			if gone != nil {
+				fail(check.Line, "\"has %s in\" is not supported when updating or deleting yet", check.Field)
+				continue
+			}
+			if err := m.memberCheck(out, check, c); err != nil {
+				fail(check.Line, "%v", err)
+				continue
+			}
+			c.Checks = append(c.Checks, out)
+			continue
+		}
 		path, err := m.through(check.Target)
 		if check.Record != "" && err == nil {
 			if err = m.record(out, check, gone, path); err == nil {
@@ -587,6 +634,85 @@ func (m *Model) checks(s *parser.Scenario, c *Create, gone *Entity, fail func(in
 		}
 		c.Checks = append(c.Checks, out)
 	}
+}
+
+// pairing is the many-to-many link between two entities, or nil.
+func (m *Model) pairing(a, b string) *ManyToMany {
+	for _, link := range m.ManyToMany {
+		if link.A == min(a, b) && link.B == max(a, b) {
+			return &link
+		}
+	}
+	return nil
+}
+
+// membership reads "current entity.user has role in entity.board".
+func (m *Model) membership(check parser.Check) (*Membership, error) {
+	switch {
+	case m.SignIn == nil:
+		return nil, errors.New(`"current" needs an entity that authenticates`)
+	case check.Current != m.SignIn.Name:
+		return nil, fmt.Errorf("write \"current entity.%s has %s in ...\"", m.SignIn.Name, check.Field)
+	}
+	pair := m.pairing(check.Current, check.Target)
+	if pair == nil {
+		return nil, fmt.Errorf("entity.%s and entity.%s need \"many\" of each other", check.Current, check.Target)
+	}
+	out := &Membership{Pair: *pair, Group: check.Target, Field: check.Field, Value: check.Value}
+	return out, out.valid()
+}
+
+// memberCheck fills a membership check for a request that creates something.
+func (m *Model) memberCheck(out *Check, check parser.Check, c *Create) error {
+	member, err := m.membership(check)
+	if err != nil {
+		return err
+	}
+	var named []int
+	for i, l := range c.References {
+		if l.Target == check.Target {
+			named = append(named, i)
+		}
+	}
+	if len(named) != 1 {
+		return fmt.Errorf("list one link to entity.%s in \"with\", so the caller can name it", check.Target)
+	}
+	if l := c.References[named[0]]; l.Optional || l.Skippable {
+		return fmt.Errorf("the link to entity.%s must be required for this check", check.Target)
+	}
+	out.Member, out.Named = member, &c.References[named[0]]
+	out.Message, err = m.message(check.Message)
+	return err
+}
+
+// join works out what "link ... with" sets on a new pair.
+func (m *Model) join(c *Create, pair ManyToMany, l parser.LinkLine) error {
+	given := map[string]bool{}
+	for _, set := range l.With {
+		i := slices.IndexFunc(pair.Fields, func(f parser.Field) bool { return f.Name == set.Field })
+		switch {
+		case i < 0:
+			return fmt.Errorf("the link between entity.%s and entity.%s has no %q", pair.A, pair.B, set.Field)
+		case given[set.Field]:
+			return fmt.Errorf("%q is set twice", set.Field)
+		case set.Value == "":
+			return fmt.Errorf("%q needs a value", set.Field)
+		}
+		if err := fits(pair.Fields[i], set.Value); err != nil {
+			return err
+		}
+		given[set.Field] = true
+	}
+	for _, f := range pair.Fields {
+		if !given[f.Name] && !f.Optional && f.Default == nil {
+			return fmt.Errorf("add \"with %s\": it is required and has no default", f.Name)
+		}
+	}
+	if len(c.Joins) > 0 {
+		return errors.New("only one link of this kind per scenario yet")
+	}
+	c.Joins = append(c.Joins, Join{Pair: pair, With: l.With, Line: l.Line})
+	return nil
 }
 
 // record fills a check of the form "entity.task belongs to current entity.user".
@@ -683,7 +809,8 @@ func (m *Model) requiredLinks(c *Create, fail func(string, ...any)) {
 		}
 	}
 	for _, link := range m.ManyToMany {
-		if (link.A == name && link.NeedA) || (link.B == name && link.NeedB) {
+		joined := slices.ContainsFunc(c.Joins, func(j Join) bool { return j.Pair.A == link.A && j.Pair.B == link.B })
+		if (link.A == name && link.NeedA && !joined) || (link.B == name && link.NeedB && !joined) {
 			fail("entity.%s \"has many\" in a many-to-many link, which cannot be filled yet", name)
 		}
 	}

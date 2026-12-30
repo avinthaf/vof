@@ -1,4 +1,5 @@
-check(CHECK-001) current entity.user has one entity.team
+# Compiler knows to look for a junction table with this syntax
+check(CHECK-001) current entity.user has role "admin" in entity.board
 create one entity.task with 
     title, 
     description?,
@@ -7,9 +8,9 @@ create one entity.task with
     priority?
     estimate?
     due-date?
+    board
 then link entity.task to current entity.user via entity.task.reporter
-then link entity.task to current entity.team
-otherwise(CHECK-001) fail with "Join a team first"
+otherwise(CHECK-001) fail with "You need to be an admin to create a task"
 
 # explicit names for checks for readability should be allowed
 # belongs to suggests a left -> right relationship with the foreign key residing as a field of left entity

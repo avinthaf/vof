@@ -26,11 +26,16 @@ type Log struct {
 }
 
 // Rule is a fact that must stay true about every record.
-// It reads: check <link> belongs to the entity.<other>
+// It reads one of:
+//
+//	check <link> belongs to the entity.<other>
+//	check <link> has <field> ["value"] in the entity.<other>
 type Rule struct {
 	Name    string // from "(NAME)", or numbered by position
 	Link    string
 	Other   string
+	Field   string // the membership form only
+	Value   string // empty when any value will do
 	Message string
 	Line    int
 }
@@ -55,6 +60,7 @@ type Relation struct {
 	OnDelete string // "block", "remove", "clear", or empty when not stated
 	Many     bool
 	Optional bool
+	With     []Field // kept with each pair of a many-to-many link
 	Line     int
 }
 

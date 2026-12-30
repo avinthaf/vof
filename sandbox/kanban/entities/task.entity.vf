@@ -5,7 +5,7 @@ one entity.task has
     status as enums "todo", "in-progress", "complete", "archived" with default "todo",
     priority as enums "high", "medium", "low" with default "medium",
     one entity.user with fieldname reporter
-    one entity.team
+    one entity.board
 one entity.task may have 
     description,
     one entity.user with fieldname assignee,
@@ -15,8 +15,8 @@ one entity.task may have
 (RULE-001)
 # compiler will reference rule as TASK ENTITY RULE-001 when linter highlighting or throwing an error
 # If the rule isn't explicitly named, then compiler will start naming sequentially starting with 001
-check assignee belongs to the entity.team
-otherwise fail with "Assignee does not belong to this task's team."
+check assignee has role in the entity.board
+otherwise fail with "Assignee does not belong to this task's board."
 
 log entity.task creation
 log entity.task updates in
