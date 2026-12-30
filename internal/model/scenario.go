@@ -24,7 +24,10 @@ type Create struct {
 }
 
 // NeedsSignIn reports whether the request uses "current".
-func (c *Create) NeedsSignIn() bool { return len(c.Checks)+len(c.Own)+len(c.Back) > 0 }
+func (c *Create) NeedsSignIn() bool {
+	// A logged creation records who did it.
+	return c.Entity.LogCreation || len(c.Checks)+len(c.Own)+len(c.Back) > 0
+}
 
 // Field is an entity field as this request receives it.
 type Field struct {
@@ -59,7 +62,7 @@ type Delete struct {
 }
 
 // NeedsSignIn reports whether the request uses "current".
-func (d *Delete) NeedsSignIn() bool { return len(d.Checks) > 0 || len(d.Entity.Log) > 0 }
+func (d *Delete) NeedsSignIn() bool { return len(d.Checks) > 0 || d.Entity.LogDeletion }
 
 // Update is a scenario that changes a record.
 type Update struct {

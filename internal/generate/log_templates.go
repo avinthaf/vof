@@ -11,7 +11,7 @@ type LogEntry struct {
 	RecordName string
 	ActorID    int64
 	ActorName  string
-	Action     string  // "changed" or "deleted"
+	Action     string  // "created", "changed" or "deleted"
 	Field      *string // nil for a delete
 	From, To   *string
 	FromName   *string // set when the field is a link
@@ -112,7 +112,33 @@ func (s *{{$.Name}}Service) logEntry(ctx context.Context, id, actorID int64, act
 {{- end}}
 	return entry, err
 }
-{{if $.Update}}
+{{if $.LogsCreate}}
+// logCreation adds one line for each logged value the new record holds.
+func (s *{{$.Name}}Service) logCreation(ctx context.Context, after domain.{{$.Name}}, actorID int64) error {
+{{- range .Changes}}
+	if to := {{.After}}; to != nil && *to != "" {
+		entry, err := s.logEntry(ctx, after.ID, actorID, "created")
+		if err != nil {
+			return err
+		}
+		field := "{{.Name}}"
+		entry.Field, entry.To = &field, to
+{{- if .Lookup}}
+		name, err := s.{{.Lookup}}(ctx, {{if .Optional}}*{{end}}{{.ID}})
+		if err != nil {
+			return err
+		}
+		entry.ToName = &name
+{{- end}}
+		if err := s.store.Log(ctx, entry); err != nil {
+			return err
+		}
+	}
+{{- end}}
+	return nil
+}
+{{end}}
+{{- if $.LogsUpdate}}
 // logChanges adds one line for each logged value that changed.
 func (s *{{$.Name}}Service) logChanges(ctx context.Context, before, after domain.{{$.Name}}, actorID int64) error {
 {{- range .Changes}}
@@ -159,7 +185,7 @@ func (s *{{$.Name}}Service) logChanges(ctx context.Context, before, after domain
 	return nil
 }
 {{end}}
-{{- if $.Delete}}
+{{- if $.LogsDelete}}
 // logDeletion records who removed a record. Call it before deleting.
 func (s *{{$.Name}}Service) logDeletion(ctx context.Context, id, actorID int64) error {
 	entry, err := s.logEntry(ctx, id, actorID, "deleted")

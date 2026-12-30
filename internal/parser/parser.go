@@ -211,40 +211,60 @@ func (p *sentence) signIn(line int) error {
 	return p.end()
 }
 
-// log reads: log entity.<name> changes in <field>, <field>
+// log reads one of: log entity.<name> creation, deletion,
+// or updates in <field>, <field>
 func (p *sentence) log() error {
-	l := &Log{Line: p.tokens[p.pos].line}
+	line := p.tokens[p.pos].line
 	p.pos++
 	if err := p.subject(); err != nil {
 		return err
 	}
-	for _, word := range []string{"changes", "in"} {
-		if err := p.expect(word); err != nil {
+	if p.file.Log == nil {
+		p.file.Log = &Log{Line: line}
+	}
+	l := p.file.Log
+	twice := func(what string) error {
+		return fmt.Errorf("%s:%d: %s is already logged", p.path, line, what)
+	}
+	switch {
+	case p.accept("creation"):
+		if l.Creation {
+			return twice("creation")
+		}
+		l.Creation = true
+	case p.accept("deletion"):
+		if l.Deletion {
+			return twice("deletion")
+		}
+		l.Deletion = true
+	case p.accept("updates", "in"):
+		if len(l.Updates) > 0 {
+			return twice("updates")
+		}
+		var names []string
+		for {
+			name := p.peek()
+			if !namePattern.MatchString(name) || slices.Contains(reserved, name) {
+				return p.fail("expected a field or link name")
+			}
+			if slices.Contains(names, name) {
+				return p.fail("this name is listed twice")
+			}
+			names = append(names, name)
+			p.pos++
+			if !p.accept(",") && !p.newLine() {
+				break
+			}
+		}
+		if err := p.end(); err != nil {
 			return err
 		}
+		l.Updates = names
+		return nil
+	default:
+		return p.fail(`expected "creation", "updates in" or "deletion"`)
 	}
-	for {
-		name := p.peek()
-		if !namePattern.MatchString(name) || slices.Contains(reserved, name) {
-			return p.fail("expected a field or link name")
-		}
-		if slices.Contains(l.Names, name) {
-			return p.fail("this name is listed twice")
-		}
-		l.Names = append(l.Names, name)
-		p.pos++
-		if !p.accept(",") && !p.newLine() {
-			break
-		}
-	}
-	if err := p.end(); err != nil {
-		return err
-	}
-	if p.file.Log != nil {
-		return fmt.Errorf("%s:%d: changes are already logged", p.path, l.Line)
-	}
-	p.file.Log = l
-	return nil
+	return p.end()
 }
 
 // subject checks that the sentence is about this file's entity.

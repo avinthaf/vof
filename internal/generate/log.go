@@ -40,11 +40,14 @@ func named(m *model.Model, e *model.Entity, get func(*model.Entity) *store) stri
 func logs(m *model.Model, byName map[string]*model.Entity, get func(*model.Entity) *store,
 	use func(*model.Entity, *model.Entity) string) {
 	for _, e := range m.Entities {
-		if len(e.Log) == 0 {
+		if !e.Logs() {
 			continue
 		}
 		s := get(e)
-		if s.Update == nil && s.Delete == nil {
+		s.LogsCreate = e.LogCreation && s.Create != nil
+		s.LogsUpdate = len(e.Log) > 0 && s.Update != nil
+		s.LogsDelete = e.LogDeletion && s.Delete != nil
+		if !s.LogsCreate && !s.LogsUpdate && !s.LogsDelete {
 			continue
 		}
 		h := &history{Insert: fmt.Sprintf("INSERT INTO %s (%s_id, actor_id, actor_name, record_name, action, field, "+

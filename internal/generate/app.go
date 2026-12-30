@@ -33,15 +33,17 @@ type store struct {
 	Inserts         []*reaction // records that "when" files create
 	List            *list
 	Log             *history
-	Tx              bool
-	Exists          bool
-	Rules           []blocker // rules a new record can break
-	PgErrors        bool      // the store reads constraint names // another entity checks that this one exists
-	Table           string
-	Getters         []getter     // read this table's links
-	Setters         []linkMethod // set them
-	Texts           []linkMethod // read a value for a message
-	SignIn          *signIn      // set on the entity that authenticates
+
+	LogsCreate, LogsUpdate, LogsDelete bool
+	Tx                                 bool
+	Exists                             bool
+	Rules                              []blocker // rules a new record can break
+	PgErrors                           bool      // the store reads constraint names // another entity checks that this one exists
+	Table                              string
+	Getters                            []getter     // read this table's links
+	Setters                            []linkMethod // set them
+	Texts                              []linkMethod // read a value for a message
+	SignIn                             *signIn      // set on the entity that authenticates
 }
 
 type signIn struct {

@@ -585,26 +585,34 @@ A failed check about `current entity.user` returns `403 Forbidden`. Other checks
 
 ### Logging changes
 
-This goes in an entity file.
+These go in an entity file. Each action gets its own line.
 
 ```
-log entity.task changes in
+log entity.task creation
+log entity.task updates in
     title, status, priority, assignee, estimate, due-date
+log entity.task deletion
 ```
 
-The names are fields or links of that entity. `voc` builds the history table, here `task_logs`.
+Only the stated actions are logged. `voc` builds the history table, here `task_logs`.
 
 You don't write an entity file for it.
 
 #### What gets written
 
-An update adds one line per logged value that changed. A delete adds one `deleted` line.
+| Action | Lines added |
+|---|---|
+| creation | one per listed field that has a value |
+| updates | one per listed field that changed |
+| deletion | one, with no field or values |
+
+`creation` uses the fields of the `updates in` line, so it needs one.
 
 | Column | Holds |
 |---|---|
 | `task_id`, `record_name` | which record, and its name then |
 | `actor_id`, `actor_name` | who did it |
-| `action`, `field` | `changed` or `deleted`, and what changed |
+| `action`, `field` | `created`, `changed` or `deleted`, and which field |
 | `from_value`, `to_value` | the old and new values |
 | `from_name`, `to_name` | names, when the value is a link |
 
@@ -616,11 +624,11 @@ The line is saved in the same transaction as the change. Neither happens without
 
 History stays when records or people are deleted. So it has no foreign keys.
 
-A logged update or delete always needs a signed-in caller.
+A logged action always needs a signed-in caller.
 
 #### Not supported yet
 
-- Logging creation.
+- Logging the creation of accounts, or of records a `when` file creates.
 - Reading history through a scenario.
 - Removing old history.
 - Changes made by `link`, or by another record's `on delete`. `voc` refuses these.

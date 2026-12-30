@@ -9,7 +9,7 @@ type LogEntry struct {
 	RecordName string
 	ActorID    int64
 	ActorName  string
-	Action     string  // "changed" or "deleted"
+	Action     string  // "created", "changed" or "deleted"
 	Field      *string // nil for a delete
 	From, To   *string
 	FromName   *string // set when the field is a link

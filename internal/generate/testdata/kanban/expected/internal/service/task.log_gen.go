@@ -19,6 +19,82 @@ func (s *TaskService) logEntry(ctx context.Context, id, actorID int64, action st
 	return entry, err
 }
 
+// logCreation adds one line for each logged value the new record holds.
+func (s *TaskService) logCreation(ctx context.Context, after domain.Task, actorID int64) error {
+	if to := logText(after.Title); to != nil && *to != "" {
+		entry, err := s.logEntry(ctx, after.ID, actorID, "created")
+		if err != nil {
+			return err
+		}
+		field := "title"
+		entry.Field, entry.To = &field, to
+		if err := s.store.Log(ctx, entry); err != nil {
+			return err
+		}
+	}
+	if to := logText(after.Status); to != nil && *to != "" {
+		entry, err := s.logEntry(ctx, after.ID, actorID, "created")
+		if err != nil {
+			return err
+		}
+		field := "status"
+		entry.Field, entry.To = &field, to
+		if err := s.store.Log(ctx, entry); err != nil {
+			return err
+		}
+	}
+	if to := logText(after.Priority); to != nil && *to != "" {
+		entry, err := s.logEntry(ctx, after.ID, actorID, "created")
+		if err != nil {
+			return err
+		}
+		field := "priority"
+		entry.Field, entry.To = &field, to
+		if err := s.store.Log(ctx, entry); err != nil {
+			return err
+		}
+	}
+	if to := logText(after.AssigneeID); to != nil && *to != "" {
+		entry, err := s.logEntry(ctx, after.ID, actorID, "created")
+		if err != nil {
+			return err
+		}
+		field := "assignee"
+		entry.Field, entry.To = &field, to
+		name, err := s.users.NameText(ctx, *after.AssigneeID)
+		if err != nil {
+			return err
+		}
+		entry.ToName = &name
+		if err := s.store.Log(ctx, entry); err != nil {
+			return err
+		}
+	}
+	if to := logText(after.Estimate); to != nil && *to != "" {
+		entry, err := s.logEntry(ctx, after.ID, actorID, "created")
+		if err != nil {
+			return err
+		}
+		field := "estimate"
+		entry.Field, entry.To = &field, to
+		if err := s.store.Log(ctx, entry); err != nil {
+			return err
+		}
+	}
+	if to := logDate(after.DueDate); to != nil && *to != "" {
+		entry, err := s.logEntry(ctx, after.ID, actorID, "created")
+		if err != nil {
+			return err
+		}
+		field := "due-date"
+		entry.Field, entry.To = &field, to
+		if err := s.store.Log(ctx, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // logChanges adds one line for each logged value that changed.
 func (s *TaskService) logChanges(ctx context.Context, before, after domain.Task, actorID int64) error {
 	if from, to := logText(before.Title), logText(after.Title); !sameText(from, to) {

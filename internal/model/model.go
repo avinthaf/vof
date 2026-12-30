@@ -32,8 +32,13 @@ type Entity struct {
 	References []Reference // foreign keys held by this entity
 	SignIn     string      // field typed with the password, or empty
 	Rules      []Rule
-	Log        []Logged // changes worth keeping
+	Log        []Logged // fields whose values are kept
+
+	LogCreation, LogDeletion bool
 }
+
+// Logs reports whether the entity keeps any history.
+func (e *Entity) Logs() bool { return e.LogCreation || e.LogDeletion || len(e.Log) > 0 }
 
 // Rule says the record behind Link shares the record's Shared link.
 // For "assignee belongs to the entity.team": task.assignee's team is task.team.

@@ -112,6 +112,9 @@ func (s *TaskService) createTask(ctx context.Context, in CreateTaskInput) (domai
 	if err := s.store.Create(ctx, &record); err != nil {
 		return record, err
 	}
+	if err := s.logCreation(ctx, record, in.CurrentUserID); err != nil {
+		return record, err
+	}
 	// create-assignee-task-notification: saved with the record, and handled later.
 	if record.AssigneeID != nil {
 		var event domain.CreateAssigneeTaskNotificationEvent

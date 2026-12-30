@@ -13,11 +13,15 @@ type File struct {
 	Log       *Log // nil when changes are not logged
 }
 
-// Log asks for a history of changes to some fields and links.
-// It reads: log entity.<name> changes in <field>, <field>
+// Log asks for a history of an entity. Each action is stated on its own line:
+//
+//	log entity.<name> creation
+//	log entity.<name> updates in <field>, <field>
+//	log entity.<name> deletion
 type Log struct {
-	Names []string
-	Line  int
+	Creation, Deletion bool
+	Updates            []string // the fields and links to keep
+	Line               int      // of the first "log" line
 }
 
 // Rule is a fact that must stay true about every record.

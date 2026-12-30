@@ -284,9 +284,9 @@ func TestLog(t *testing.T) {
 		return f
 	}
 	user := parse("user.entity.vf", "one entity.user has name, unique email as email\none entity.user authenticates with email and password")
-	note := parse("note.entity.vf", "one entity.note has title, one entity.user on delete remove\nlog entity.note changes in\n  title, user")
+	note := parse("note.entity.vf", "one entity.note has title, one entity.user on delete remove\nlog entity.note creation\nlog entity.note updates in\n  title, user\nlog entity.note deletion")
 	m, _, err = Build([]*parser.File{user, note})
-	if err != nil || len(m.entity("note").Log) != 2 {
+	if err != nil || len(m.entity("note").Log) != 2 || !m.entity("note").LogCreation {
 		t.Fatal(m, err)
 	}
 	s, err := parser.ParseScenario("delete-user.scenario.vf", "delete entity.user")
@@ -300,8 +300,9 @@ func TestLog(t *testing.T) {
 	hand := parse("note-log.entity.vf", "one entity.note-log has title")
 	for want, files := range map[string][]*parser.File{
 		"delete note-log.entity.vf": {user, note, hand},
-		"must authenticate":         {parse("note.entity.vf", "one entity.note has title\nlog entity.note changes in title")},
-		"no field or link":          {user, parse("note.entity.vf", "one entity.note has title\nlog entity.note changes in colour")},
+		"must authenticate":         {parse("note.entity.vf", "one entity.note has title\nlog entity.note updates in title")},
+		"no field or link":          {user, parse("note.entity.vf", "one entity.note has title\nlog entity.note updates in colour")},
+		"add one":                   {user, parse("note.entity.vf", "one entity.note has title\nlog entity.note creation")},
 	} {
 		if _, _, err := Build(files); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want %q", err, want)

@@ -537,6 +537,11 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 		return record, err
 	}
 {{- end}}
+{{- if .LogsCreate}}
+	if err := s.logCreation(ctx, record, in.{{.Create.Current}}); err != nil {
+		return record, err
+	}
+{{- end}}
 {{- range .Triggers}}
 	// {{.Key}}: saved with the record, and handled later.
 	if {{.When}} {
@@ -632,7 +637,7 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64{{if .Curren
 	}
 {{- end}}
 {{- end}}
-{{- if $.Log}}
+{{- if $.LogsDelete}}
 	if err := s.logDeletion(ctx, id, {{.Current}}); err != nil {
 		return err
 	}
@@ -914,7 +919,7 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 			return record, limited
 		}
 	}
-{{- if or $.Triggers $.Log}}
+{{- if or $.Triggers $.LogsUpdate}}
 	before := record // to see what this request changes
 {{- end}}
 {{range .Fields}}
@@ -953,7 +958,7 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 	if err := s.store.Update(ctx, &record); err != nil {
 		return record, err
 	}
-{{- if $.Log}}
+{{- if $.LogsUpdate}}
 	if err := s.logChanges(ctx, before, record, {{.Current}}); err != nil {
 		return record, err
 	}

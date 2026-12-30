@@ -237,7 +237,7 @@ func migration(m *model.Model) string {
 
 	// History has no foreign keys, so it outlives what it describes.
 	for _, e := range sorted {
-		if len(e.Log) == 0 {
+		if !e.Logs() {
 			continue
 		}
 		name, id := snake(e.Name)+"_logs", snake(e.Name)+"_id"
