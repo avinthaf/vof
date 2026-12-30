@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"vof/internal/generate"
@@ -30,10 +31,11 @@ func moduleName(folder string) string {
 const usage = `usage:
   voc check [folder]
   voc build [-out folder] [folder]
+  voc migrate [-out folder] [folder]
   voc symbols [folder]`
 
 func main() {
-	if len(os.Args) < 2 || (os.Args[1] != "check" && os.Args[1] != "build" && os.Args[1] != "symbols") {
+	if len(os.Args) < 2 || !slices.Contains([]string{"check", "build", "migrate", "symbols"}, os.Args[1]) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -124,10 +126,14 @@ func main() {
 		return
 	}
 
-	output, err := generate.Files(m, moduleName(*out))
-	if err == nil {
-		err = write(*out, output)
+	if command == "migrate" {
+		if err := migrate(*out, m, moduleName(*out), os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
+	output, err := build(*out, m, moduleName(*out), os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

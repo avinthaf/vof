@@ -942,6 +942,8 @@ A scenario adds the DAC, DAL, service and handler code it needs.
 
 `voc build -out <folder>` writes elsewhere. The default is the project folder.
 
+`voc migrate` writes the next migration. It takes the same folders.
+
 Build removes generated files that are no longer needed. Run `go mod tidy` afterwards.
 
 The compiler builds sign-in, `create`, `update`, `get`, `delete`, `link`, `check` and `when`.
@@ -977,15 +979,50 @@ Steps 6 and 7 below are not built either.
 2. Parses each file. Reports every error with its file and line.
 3. Merges all files into one model.
 4. Checks for contradictions and unknown names.
-5. Generates the Go code.
-6. Compares the model with `vof.snapshot.json` from the last build **(proposed)**.
-7. Writes a new migration if the model changed, then updates the snapshot **(proposed)**.
-
-Commit the snapshot with your code.
+5. Generates the code.
+6. Writes the first migration, if the project has none.
 
 Any error stops the build before files are written.
 
-The build never changes a database. You review and apply migrations yourself **(proposed)**.
+The build never changes a database. Run `app migrate` to apply migrations.
+
+### Migrations
+
+`vof.snapshot.json` records the database your migrations build. Commit it with them.
+
+`voc build` writes `00001_initial.sql` once. It never rewrites a migration.
+
+When your files move ahead of the database, the build warns you. Run `voc migrate`.
+
+It writes the difference as `00002_changes.sql`, then `00003`, and updates the snapshot.
+
+You may edit a migration before applying it. The snapshot still describes your `.vf` files.
+
+If a migration was never applied anywhere, you may delete `db/migrations` and build again.
+
+#### Safe changes
+
+`voc` writes these:
+
+- new entities and many-to-many links
+- new optional fields and links, and new required fields with a default
+- looser limits, more enum values, new defaults, and required becoming optional
+
+#### Risky changes
+
+`voc migrate` lists every risky change and writes nothing.
+
+It assumes every table has rows. It never connects to your database.
+
+- anything removed or renamed
+- a new required field or link with no default
+- a type change, a tighter limit, or a removed enum value
+- a new `unique`, or a new rule, on data you already have
+- turning on sign-in for an entity that exists
+
+Where it helps, `voc` suggests **expand and contract**: add, move the data, then tighten.
+
+The last step can't be written yet. Answering risky changes is not built.
 
 ## 10. Errors and warnings
 
@@ -1017,7 +1054,6 @@ The editor will suggest entities after `entity.`. It will offer to create missin
 - How do checks compare field values, such as a date or status?
 - How do you rename a field without losing its data?
 - Should a scenario say whether it has an HTTP endpoint?
-- What does `vof.snapshot.json` contain?
 - How is an event written with `when`?
 - How does a request say which existing record it means, such as a team to join?
 - What happens if `link` finds a link already set and nothing checks it?

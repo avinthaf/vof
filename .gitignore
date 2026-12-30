@@ -31,3 +31,4 @@ node_modules/
 /sandbox/*/tests/
 /sandbox/*/go.mod
 /sandbox/*/go.sum
+/sandbox/*/vof.snapshot.json
