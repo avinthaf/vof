@@ -18,3 +18,7 @@ one entity.task may have
 check assignee belongs to the entity.team
 otherwise fail with "Assignee does not belong to this task's team."
 
+log entity.task changes in
+    title, status, priority, assignee, estimate, due-date
+
+# compiler will create a task-log table

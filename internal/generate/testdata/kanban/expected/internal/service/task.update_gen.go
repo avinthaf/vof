@@ -186,6 +186,9 @@ func (s *TaskService) updateTask(ctx context.Context, id int64, in UpdateTaskInp
 	if err := s.store.Update(ctx, &record); err != nil {
 		return record, err
 	}
+	if err := s.logChanges(ctx, before, record, currentUserID); err != nil {
+		return record, err
+	}
 	// create-assignee-task-notification: only a new value counts.
 	if record.AssigneeID != nil && (before.AssigneeID == nil || *before.AssigneeID != *record.AssigneeID) {
 		var event domain.CreateAssigneeTaskNotificationEvent

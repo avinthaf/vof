@@ -270,3 +270,41 @@ func TestList(t *testing.T) {
 		}
 	}
 }
+
+func TestLog(t *testing.T) {
+	m, err := scenarios(t, "may have", "delete entity.task")
+	if err != nil || len(m.Lists) != 0 {
+		t.Fatal(err)
+	}
+	parse := func(name, src string) *parser.File {
+		f, err := parser.Parse(name, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	user := parse("user.entity.vf", "one entity.user has name, unique email as email\none entity.user authenticates with email and password")
+	note := parse("note.entity.vf", "one entity.note has title, one entity.user on delete remove\nlog entity.note changes in\n  title, user")
+	m, _, err = Build([]*parser.File{user, note})
+	if err != nil || len(m.entity("note").Log) != 2 {
+		t.Fatal(m, err)
+	}
+	s, err := parser.ParseScenario("delete-user.scenario.vf", "delete entity.user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddScenarios([]*parser.Scenario{s}); err == nil || !strings.Contains(err.Error(), "without logging") {
+		t.Error("a cascade into a logged entity: got", err)
+	}
+
+	hand := parse("note-log.entity.vf", "one entity.note-log has title")
+	for want, files := range map[string][]*parser.File{
+		"delete note-log.entity.vf": {user, note, hand},
+		"must authenticate":         {parse("note.entity.vf", "one entity.note has title\nlog entity.note changes in title")},
+		"no field or link":          {user, parse("note.entity.vf", "one entity.note has title\nlog entity.note changes in colour")},
+	} {
+		if _, _, err := Build(files); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %q", err, want)
+		}
+	}
+}

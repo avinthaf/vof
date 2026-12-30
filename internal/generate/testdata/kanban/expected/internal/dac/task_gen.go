@@ -14,6 +14,8 @@ type TaskStore interface {
 	Create(ctx context.Context, record *domain.Task) error
 	AssigneeOf(ctx context.Context, id int64) (*int64, error)
 	ReporterOf(ctx context.Context, id int64) (*int64, error)
+	TitleText(ctx context.Context, id int64) (string, error)
+	Log(ctx context.Context, entry domain.LogEntry) error
 	Find(ctx context.Context, id int64) (domain.Task, bool, error)
 	Update(ctx context.Context, record *domain.Task) error
 	Lock(ctx context.Context, id int64) (bool, error)

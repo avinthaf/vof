@@ -583,6 +583,48 @@ A task links to users twice. So `via entity.task.reporter` picks one.
 
 A failed check about `current entity.user` returns `403 Forbidden`. Other checks return `409`.
 
+### Logging changes
+
+This goes in an entity file.
+
+```
+log entity.task changes in
+    title, status, priority, assignee, estimate, due-date
+```
+
+The names are fields or links of that entity. `voc` builds the history table, here `task_logs`.
+
+You don't write an entity file for it.
+
+#### What gets written
+
+An update adds one line per logged value that changed. A delete adds one `deleted` line.
+
+| Column | Holds |
+|---|---|
+| `task_id`, `record_name` | which record, and its name then |
+| `actor_id`, `actor_name` | who did it |
+| `action`, `field` | `changed` or `deleted`, and what changed |
+| `from_value`, `to_value` | the old and new values |
+| `from_name`, `to_name` | names, when the value is a link |
+
+A name comes from `name`, else `title`, else the sign-in field.
+
+#### Guarantees
+
+The line is saved in the same transaction as the change. Neither happens without the other.
+
+History stays when records or people are deleted. So it has no foreign keys.
+
+A logged update or delete always needs a signed-in caller.
+
+#### Not supported yet
+
+- Logging creation.
+- Reading history through a scenario.
+- Removing old history.
+- Changes made by `link`, or by another record's `on delete`. `voc` refuses these.
+
 ### Listing records
 
 ```

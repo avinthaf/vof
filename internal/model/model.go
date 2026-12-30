@@ -32,6 +32,7 @@ type Entity struct {
 	References []Reference // foreign keys held by this entity
 	SignIn     string      // field typed with the password, or empty
 	Rules      []Rule
+	Log        []Logged // changes worth keeping
 }
 
 // Rule says the record behind Link shares the record's Shared link.
@@ -99,6 +100,7 @@ func Build(files []*parser.File) (*Model, []string, error) {
 	b.addSignIn(files)
 	if len(b.errs) == 0 {
 		b.addRules(files)
+		b.addLogs(files, slices.ContainsFunc(files, func(f *parser.File) bool { return f.SignIn != nil }))
 	}
 
 	if len(b.errs) > 0 {

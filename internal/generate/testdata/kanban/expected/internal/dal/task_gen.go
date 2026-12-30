@@ -74,6 +74,16 @@ func (s *TaskStore) ReporterOf(ctx context.Context, id int64) (*int64, error) {
 	return linked, err
 }
 
+// TitleText reads a value to show in a message.
+func (s *TaskStore) TitleText(ctx context.Context, id int64) (string, error) {
+	var value string
+	err := conn(ctx, s.db).QueryRow(ctx, `SELECT COALESCE(title::text, '') FROM tasks WHERE id = $1`, id).Scan(&value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
+}
+
 // Find reads the record and holds it until the request ends.
 func (s *TaskStore) Find(ctx context.Context, id int64) (domain.Task, bool, error) {
 	record := domain.Task{ID: id}

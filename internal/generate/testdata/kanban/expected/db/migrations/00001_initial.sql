@@ -54,6 +54,21 @@ CREATE TABLE vof_outbox (
     last_error  text
 );
 
+CREATE TABLE task_logs (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    task_id     bigint NOT NULL,
+    actor_id    bigint NOT NULL,
+    actor_name  text NOT NULL,
+    record_name text NOT NULL,
+    action      text NOT NULL,
+    field       text,
+    from_value  text,
+    from_name   text,
+    to_value    text,
+    to_name     text,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE UNIQUE INDEX users_email_key ON users (lower(email));
 CREATE INDEX users_team_id_idx ON users (team_id);
 CREATE INDEX notifications_recipient_id_idx ON notifications (recipient_id);
@@ -63,6 +78,7 @@ CREATE INDEX tasks_team_id_idx ON tasks (team_id);
 CREATE INDEX vof_sessions_user_id_idx ON vof_sessions (user_id);
 CREATE INDEX vof_outbox_ready_idx ON vof_outbox (id)
     WHERE done_at IS NULL AND failed_at IS NULL;
+CREATE INDEX task_logs_task_id_idx ON task_logs (task_id, id);
 CREATE INDEX notifications_recipient_id_created_at_idx ON notifications (recipient_id, created_at, id);
 
 ALTER TABLE users ADD CONSTRAINT users_id_team_id_key UNIQUE (id, team_id);
@@ -72,6 +88,7 @@ ALTER TABLE tasks ADD CONSTRAINT tasks_assignee_team_rule
 
 -- +goose Down
 ALTER TABLE tasks DROP CONSTRAINT tasks_assignee_team_rule;
+DROP TABLE task_logs;
 DROP TABLE vof_outbox;
 DROP TABLE vof_sessions;
 DROP TABLE tasks;

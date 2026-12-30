@@ -235,6 +235,30 @@ func migration(m *model.Model) string {
 		drops = append(drops, "DROP TABLE vof_outbox;\n")
 	}
 
+	// History has no foreign keys, so it outlives what it describes.
+	for _, e := range sorted {
+		if len(e.Log) == 0 {
+			continue
+		}
+		name, id := snake(e.Name)+"_logs", snake(e.Name)+"_id"
+		tables = append(tables, table(name, []column{
+			{"id", "bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY", ""},
+			{id, "bigint NOT NULL", ""},
+			{"actor_id", "bigint NOT NULL", ""},
+			{"actor_name", "text NOT NULL", ""},
+			{"record_name", "text NOT NULL", ""},
+			{"action", "text NOT NULL", ""},
+			{"field", "text", ""},
+			{"from_value", "text", ""},
+			{"from_name", "text", ""},
+			{"to_value", "text", ""},
+			{"to_name", "text", ""},
+			{"created_at", "timestamptz NOT NULL DEFAULT now()", ""},
+		}))
+		fmt.Fprintf(&indexes, "CREATE INDEX %s_%s_idx ON %s (%s, id);\n", name, id, name, id)
+		drops = append(drops, "DROP TABLE "+name+";\n")
+	}
+
 	for _, l := range m.Lists {
 		if l.OrderBy != nil {
 			owner := snake(l.Owner.Name) + "_id"

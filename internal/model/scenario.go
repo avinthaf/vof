@@ -59,7 +59,7 @@ type Delete struct {
 }
 
 // NeedsSignIn reports whether the request uses "current".
-func (d *Delete) NeedsSignIn() bool { return len(d.Checks) > 0 }
+func (d *Delete) NeedsSignIn() bool { return len(d.Checks) > 0 || len(d.Entity.Log) > 0 }
 
 // Update is a scenario that changes a record.
 type Update struct {
@@ -70,6 +70,9 @@ type Update struct {
 
 // NeedsSignIn reports whether the request uses "current".
 func (u *Update) NeedsSignIn() bool {
+	if len(u.Entity.Log) > 0 {
+		return true // the log records who did it
+	}
 	return slices.ContainsFunc(u.Grants, func(g *Grant) bool { return len(g.Checks) > 0 })
 }
 
@@ -205,6 +208,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		errs = append(errs, fmt.Errorf("%s: entity.%s sets off another \"when\" file, which is not supported yet",
 			paths[r.Name], r.Create.Name))
 	})
+	errs = append(errs, m.unlogged()...)
 	return errors.Join(errs...)
 }
 

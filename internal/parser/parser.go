@@ -81,6 +81,9 @@ func (p *sentence) parse() error {
 	if p.rule.name != "" || p.rule.check != nil {
 		return p.fail(`expected the rest of the rule: "check", then "otherwise"`)
 	}
+	if p.peek() == "log" {
+		return p.log()
+	}
 	if p.accept("--plural") {
 		return p.plural()
 	}
@@ -206,6 +209,42 @@ func (p *sentence) signIn(line int) error {
 	}
 	p.file.SignIn = &SignIn{Field: name, Line: line}
 	return p.end()
+}
+
+// log reads: log entity.<name> changes in <field>, <field>
+func (p *sentence) log() error {
+	l := &Log{Line: p.tokens[p.pos].line}
+	p.pos++
+	if err := p.subject(); err != nil {
+		return err
+	}
+	for _, word := range []string{"changes", "in"} {
+		if err := p.expect(word); err != nil {
+			return err
+		}
+	}
+	for {
+		name := p.peek()
+		if !namePattern.MatchString(name) || slices.Contains(reserved, name) {
+			return p.fail("expected a field or link name")
+		}
+		if slices.Contains(l.Names, name) {
+			return p.fail("this name is listed twice")
+		}
+		l.Names = append(l.Names, name)
+		p.pos++
+		if !p.accept(",") && !p.newLine() {
+			break
+		}
+	}
+	if err := p.end(); err != nil {
+		return err
+	}
+	if p.file.Log != nil {
+		return fmt.Errorf("%s:%d: changes are already logged", p.path, l.Line)
+	}
+	p.file.Log = l
+	return nil
 }
 
 // subject checks that the sentence is about this file's entity.

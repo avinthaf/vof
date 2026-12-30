@@ -10,6 +10,14 @@ type File struct {
 	Fields    []Field
 	Relations []Relation
 	Rules     []Rule
+	Log       *Log // nil when changes are not logged
+}
+
+// Log asks for a history of changes to some fields and links.
+// It reads: log entity.<name> changes in <field>, <field>
+type Log struct {
+	Names []string
+	Line  int
 }
 
 // Rule is a fact that must stay true about every record.

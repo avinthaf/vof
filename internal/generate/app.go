@@ -32,6 +32,7 @@ type store struct {
 	Triggers        []*trigger  // events its requests save
 	Inserts         []*reaction // records that "when" files create
 	List            *list
+	Log             *history
 	Tx              bool
 	Exists          bool
 	Rules           []blocker // rules a new record can break
@@ -589,6 +590,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 
 	reactions := react(m, stores, byName, get, use)
 	lists(m, byName, get, use, read)
+	logs(m, byName, get, use)
 
 	var list []*store
 	for _, e := range m.Entities {
@@ -725,6 +727,10 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		data.Lists = true
 		shared["internal/domain/vof_page_gen.go"] = "page"
 	}
+	if slices.ContainsFunc(data.Stores, func(s *store) bool { return s.Log != nil }) {
+		shared["internal/domain/vof_log_gen.go"] = "log-entry"
+		shared["internal/service/vof_log_gen.go"] = "log-values"
+	}
 	for _, r := range data.Reactions {
 		value := struct {
 			*reaction
@@ -777,6 +783,14 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 				}
 			}
 		}
+		if s.Log != nil {
+			for _, layer := range []string{"dal", "service"} {
+				path := "internal/" + layer + "/" + s.File + ".log_gen.go"
+				if err := render(path, layer+"-log", value); err != nil {
+					return err
+				}
+			}
+		}
 		if s.Delete != nil {
 			for _, layer := range []string{"service", "handler"} {
 				// The dot keeps this apart from any entity's file.
@@ -798,7 +812,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

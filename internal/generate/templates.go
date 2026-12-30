@@ -30,7 +30,7 @@ package dac
 
 import (
 	"context"
-{{if or .Create .Update .Inserts .List}}
+{{if or .Create .Update .Inserts .List .Log}}
 	"{{.Module}}/internal/domain"
 {{end}})
 
@@ -56,6 +56,9 @@ type {{.Name}}Store interface {
 {{- end}}
 {{- if .Exists}}
 	Exists(ctx context.Context, id int64) (bool, error)
+{{- end}}
+{{- if .Log}}
+	Log(ctx context.Context, entry domain.LogEntry) error
 {{- end}}
 {{- with .List}}
 	{{.Method}}(ctx context.Context, owner int64, after *domain.Position, limit int) ([]domain.{{$.Name}}, *domain.Position, error)
@@ -629,6 +632,11 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64{{if .Curren
 	}
 {{- end}}
 {{- end}}
+{{- if $.Log}}
+	if err := s.logDeletion(ctx, id, {{.Current}}); err != nil {
+		return err
+	}
+{{- end}}
 	return s.store.Delete(ctx, id)
 }
 {{end}}{{end}}
@@ -906,7 +914,7 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 			return record, limited
 		}
 	}
-{{- if $.Triggers}}
+{{- if or $.Triggers $.Log}}
 	before := record // to see what this request changes
 {{- end}}
 {{range .Fields}}
@@ -945,6 +953,11 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 	if err := s.store.Update(ctx, &record); err != nil {
 		return record, err
 	}
+{{- if $.Log}}
+	if err := s.logChanges(ctx, before, record, {{.Current}}); err != nil {
+		return record, err
+	}
+{{- end}}
 {{- range $.Triggers}}
 	// {{.Key}}: only a new value counts.
 	if {{.When}} && {{.Changed}} {
