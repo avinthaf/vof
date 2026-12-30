@@ -67,12 +67,12 @@ func write(out string, files map[string][]byte) error {
 // Only files that carry the voc header are ever listed.
 func leftovers(out string, files map[string][]byte) ([]string, error) {
 	var stale []string
-	for _, folder := range []string{"cmd/app", "internal", "db"} {
+	for _, folder := range []string{"cmd/app", "internal", "db", "tests"} {
 		err := filepath.WalkDir(filepath.Join(out, folder), func(path string, d fs.DirEntry, err error) error {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, "_gen.go") {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, "_gen.go") && !strings.HasSuffix(path, "_gen_test.go") {
 				return err
 			}
 			relative, err := filepath.Rel(out, path)

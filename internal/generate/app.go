@@ -712,6 +712,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		"internal/dac/vof_tx_gen.go":      "dac-tx",
 		"internal/dal/vof_tx_gen.go":      "dal-tx",
 		"cmd/app/main_gen.go":             "main",
+		"internal/server/server_gen.go":   "server",
 	}
 	if data.SignIn != nil {
 		for _, layer := range []string{"dac", "dal", "service", "handler"} {
@@ -814,7 +815,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

@@ -16,10 +16,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"app/db/migrations"
-	"app/internal/dal"
-	"app/internal/handler"
-	"app/internal/service"
-	"app/internal/worker"
+	"app/internal/server"
 )
 
 func main() {
@@ -43,42 +40,16 @@ func main() {
 	}
 	defer db.Close()
 
-	notifications := dal.NewNotificationStore(db)
-	tasks := dal.NewTaskStore(db)
-	teams := dal.NewTeamStore(db)
-	users := dal.NewUserStore(db)
-	transactor := dal.NewTransactor(db)
-	outbox := dal.NewOutboxStore(db)
-	go worker.Run(context.Background(), outbox, transactor, map[string]worker.Handler{
-		"create-assignee-task-notification": service.NewCreateAssigneeTaskNotification(notifications, users).Handle,
-	})
-	signIn := service.NewSignInService(users, dal.NewSignInStore(db))
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /login", handler.SignIn(signIn))
-	mux.HandleFunc("POST /logout", handler.SignOut(signIn))
-	mux.HandleFunc("GET /notifications", handler.RequireSignIn(signIn, handler.ReadNotifications(
-		service.NewNotificationService(notifications))))
-	mux.HandleFunc("POST /tasks", handler.RequireSignIn(signIn, handler.CreateTask(
-		service.NewTaskService(tasks, users, teams, transactor, outbox))))
-	mux.HandleFunc("PATCH /tasks/{id}", handler.RequireSignIn(signIn, handler.UpdateTask(
-		service.NewTaskService(tasks, users, teams, transactor, outbox))))
-	mux.HandleFunc("DELETE /tasks/{id}", handler.RequireSignIn(signIn, handler.DeleteTask(
-		service.NewTaskService(tasks, users, teams, transactor, outbox))))
-	mux.HandleFunc("POST /teams", handler.RequireSignIn(signIn, handler.CreateTeam(
-		service.NewTeamService(teams, users, transactor))))
-	mux.HandleFunc("POST /users", handler.CreateUser(
-		service.NewUserService(users)))
+	routes, run, _ := server.New(db)
+	go run(context.Background())
 
 	address := os.Getenv("ADDR")
 	if address == "" {
 		address = "localhost:8080"
 	}
-	// Refuse requests that another website makes a browser send.
-	protected := http.NewCrossOriginProtection().Handler(mux)
-	server := &http.Server{Addr: address, Handler: protected, ReadHeaderTimeout: 5 * time.Second}
+	web := &http.Server{Addr: address, Handler: routes, ReadHeaderTimeout: 5 * time.Second}
 	log.Print("listening on ", address)
-	log.Fatal(server.ListenAndServe())
+	log.Fatal(web.ListenAndServe())
 }
 
 // migrate applies the SQL files that are built into the program.

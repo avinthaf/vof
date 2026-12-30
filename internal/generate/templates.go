@@ -1413,22 +1413,15 @@ func signedIn(r *http.Request) int64 {
 }
 {{end}}
 
-{{define "main"}}// Command app serves the scenarios. "app migrate" updates the database.
-package main
+{{define "server"}}// Package server connects the layers and lists the routes.
+package server
 
 import (
 	"context"
-	"database/sql"
-	"log"
 	"net/http"
-	"os"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
-	"{{.Module}}/db/migrations"
 	"{{.Module}}/internal/dal"
 	"{{.Module}}/internal/handler"
 	"{{.Module}}/internal/service"
@@ -1437,27 +1430,11 @@ import (
 {{- end}}
 )
 
-func main() {
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		log.Fatal("set DATABASE_URL to your PostgreSQL connection string")
-	}
-	if len(os.Args) > 1 {
-		if os.Args[1] != "migrate" {
-			log.Fatalf("unknown command %q", os.Args[1])
-		}
-		if err := migrate(url); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-
-	db, err := pgxpool.New(context.Background(), url)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer db.Close()
-
+// New returns the app's routes. "run" keeps doing "when" work until stopped.
+// "drain" does the waiting work once, which tests use.
+func New(db *pgxpool.Pool) (routes http.Handler, run, drain func(context.Context)) {
+	run = func(context.Context) {}
+	drain = run
 {{range .Stores}}
 	{{.Var}} := dal.New{{.Name}}Store(db)
 {{- end}}
@@ -1466,11 +1443,13 @@ func main() {
 {{- end}}
 {{- if .Reactions}}
 	outbox := dal.NewOutboxStore(db)
-	go worker.Run(context.Background(), outbox, transactor, map[string]worker.Handler{
+	handlers := map[string]worker.Handler{
 {{- range .Reactions}}
 		"{{.Key}}": service.New{{.Method}}({{.Var}}{{range .Deps}}, {{.Var}}{{end}}).Handle,
 {{- end}}
-	})
+	}
+	run = func(ctx context.Context) { worker.Run(ctx, outbox, transactor, handlers) }
+	drain = func(ctx context.Context) { worker.Drain(ctx, outbox, transactor, handlers) }
 {{- end}}
 {{- with .SignIn}}
 	signIn := service.NewSignInService({{.Var}}, dal.NewSignInStore(db))
@@ -1500,30 +1479,8 @@ func main() {
 {{- end}}
 {{- end}}
 
-	address := os.Getenv("ADDR")
-	if address == "" {
-		address = "localhost:8080"
-	}
 	// Refuse requests that another website makes a browser send.
-	protected := http.NewCrossOriginProtection().Handler(mux)
-	server := &http.Server{Addr: address, Handler: protected, ReadHeaderTimeout: 5 * time.Second}
-	log.Print("listening on ", address)
-	log.Fatal(server.ListenAndServe())
-}
-
-// migrate applies the SQL files that are built into the program.
-func migrate(url string) error {
-	db, err := sql.Open("pgx", url)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-
-	goose.SetBaseFS(migrations.Files)
-	if err := goose.SetDialect("postgres"); err != nil {
-		return err
-	}
-	return goose.Up(db, ".")
+	return http.NewCrossOriginProtection().Handler(mux), run, drain
 }
 {{end}}
 `)

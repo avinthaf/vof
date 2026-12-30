@@ -633,6 +633,47 @@ A logged action always needs a signed-in caller.
 - Removing old history.
 - Changes made by `link`, or by another record's `on delete`. `voc` refuses these.
 
+### Generated tests
+
+`voc build` writes request tests into `tests/`. You write nothing for them.
+
+```
+TEST_DATABASE_URL=postgres://... go test ./tests
+```
+
+Each test gets an empty schema, which is dropped afterwards. It sets up records, calls the API, then checks the database.
+
+#### Where cases come from
+
+| Line | Cases |
+|---|---|
+| `check ... otherwise fail with` | it passes, and it refuses with your message |
+| `current entity.<name>` | signed out returns `401` |
+| field types and limits | missing, too long or unknown values |
+| `update` blocks | what each caller may and may not change |
+| `get` | only your records, page limits, cursor pages |
+| `when ... otherwise do nothing` | it happens, it doesn't, and no change |
+| `log` | the history row is saved |
+
+`when` work runs straight after each call, so tests don't wait.
+
+`voc build` ends by listing what the tests leave out. Each file also says so at the top.
+
+```
+not tested (1):
+  view-tasks: the order of the results
+```
+
+#### Limits
+
+The tests show the code matches your files. They can't show your files say the right thing.
+
+A rule is checked twice, in code and by the database. These tests can't tell which one refused.
+
+`when` files are tested through `update`, and only when they watch a link.
+
+Writing your own examples is not supported yet.
+
 ### Listing records
 
 ```

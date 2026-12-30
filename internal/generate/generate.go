@@ -45,6 +45,9 @@ var Files embed.FS
 		if err := app(m, module, files); err != nil {
 			return nil, err
 		}
+		if err := tests(m, module, files); err != nil {
+			return nil, err
+		}
 	}
 	return files, nil
 }

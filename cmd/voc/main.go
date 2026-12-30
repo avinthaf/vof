@@ -132,4 +132,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if missing := generate.Untested(output); len(missing) > 0 {
+		fmt.Printf("\nnot tested (%d):\n", len(missing))
+		for _, line := range missing {
+			fmt.Println("  " + line)
+		}
+	}
 }

@@ -28,5 +28,6 @@ node_modules/
 /sandbox/*/cmd/
 /sandbox/*/internal/
 /sandbox/*/db/
+/sandbox/*/tests/
 /sandbox/*/go.mod
 /sandbox/*/go.sum

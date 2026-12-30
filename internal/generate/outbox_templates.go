@@ -216,6 +216,12 @@ func Run(ctx context.Context, outbox dac.OutboxStore, tx dac.Transactor, handler
 	}
 }
 
+// Drain handles every event that is ready now.
+func Drain(ctx context.Context, outbox dac.OutboxStore, tx dac.Transactor, handlers map[string]Handler) {
+	for next(ctx, outbox, tx, handlers) {
+	}
+}
+
 // next handles one event. It reports whether there may be more.
 func next(ctx context.Context, outbox dac.OutboxStore, tx dac.Transactor, handlers map[string]Handler) bool {
 	var event dac.Event
