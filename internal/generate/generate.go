@@ -41,7 +41,7 @@ var Files embed.FS
 		}
 		files["internal/domain/"+snake(e.Name)+"_gen.go"] = src
 	}
-	if len(m.Creates)+len(m.Updates)+len(m.Deletes)+len(m.Reactions)+len(m.Lists)+len(m.Pairings)+len(m.Singles)+len(m.Rosters) > 0 || m.SignIn != nil {
+	if len(m.Creates)+len(m.Updates)+len(m.Deletes)+len(m.Reactions)+len(m.Lists)+len(m.Pairings)+len(m.Singles)+len(m.Rosters)+len(m.Enrolments) > 0 || m.SignIn != nil {
 		if err := app(m, module, files); err != nil {
 			return nil, err
 		}

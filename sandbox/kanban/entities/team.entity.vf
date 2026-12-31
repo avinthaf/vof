@@ -7,3 +7,13 @@ one entity.team has many entity.users
 # compiler should not create an fields pointing to entity.users
 # it should figure out that the reference is in this direction only: user.team_id -> team.id
 
+(RULE-001)
+check entity.team keeps at least one entity.user with team-role "admin"
+otherwise fail with "Team must have at least one admin"
+
+(CHECK-TEAM-MEMBER)
+check current entity.user has one entity.team
+
+(CHECK-TEAM-ADMIN)
+check current entity.user has team-role "admin" in entity.team
+    or no entity.user has team-role "admin" in entity.team

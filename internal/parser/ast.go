@@ -32,13 +32,15 @@ type Log struct {
 //	check <link> belongs to the entity.<other>
 //	check <link> has <field> ["value"] in the entity.<other>
 type Rule struct {
-	Name    string // from "(NAME)", or numbered by position
-	Link    string
-	Other   string
-	Field   string // the membership form only
-	Value   string // empty when any value will do
-	Message string
-	Line    int
+	Name  string // from "(NAME)", or numbered by position
+	Link  string
+	Other string
+	Field string // the membership form only
+	Value string // empty when any value will do
+	// Group and Member are set for "entity.a keeps at least one entity.b".
+	Group, Member string
+	Message       string
+	Line          int
 }
 
 // Field is one value an entity holds.

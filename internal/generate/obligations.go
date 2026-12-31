@@ -378,6 +378,8 @@ func obligations(m *model.Model) *ledger {
 	l.pairings(m)
 	l.singles(m)
 	l.rosters(m)
+	l.enrolments(m)
+	l.keeps(m)
 	l.unused(m, entity)
 	return l
 }
@@ -398,6 +400,10 @@ func (l *ledger) unused(m *model.Model, entity map[string]*model.Entity) {
 		for _, b := range c.Back {
 			written[m.SignIn.Name+"."+b.Reference.Name] = true
 		}
+	}
+	for _, e := range m.Enrolments {
+		written[m.SignIn.Name+"."+e.Link.Name] = true
+		written[m.SignIn.Name+"."+e.Field.Name] = true
 	}
 	for _, u := range m.Updates {
 		for _, name := range everyName(u.Entity) {
@@ -543,6 +549,48 @@ func (l *ledger) rosters(m *model.Model) {
 			}
 			for j := range c.Or {
 				l.need(key("or", i, j+1), where, "%s: each side of \"or\" passes", n)
+			}
+		}
+	}
+}
+
+// enrolments lists what each request that adds a person promises.
+func (l *ledger) enrolments(m *model.Model) {
+	for _, e := range m.Enrolments {
+		n, here := e.Name, at(e.Path, e.Line)
+		key := func(parts ...any) string { return id(append([]any{"enrol", n}, parts...)...) }
+		l.need(key("works"), here, "%s adds the %s and sets the %s", n, words(m.SignIn.Name), e.Field.Name)
+		l.need(key("signed-out"), here, "%s refuses a signed-out caller", n)
+		l.need(key("required"), here, "%s needs every value", n)
+		l.need(key("unknown"), here, "%s refuses a %s that does not exist", n, words(m.SignIn.Name))
+		if e.Param && e.Field.Type == "enums" {
+			l.need(key("bad"), here, "%s refuses a value not allowed", n)
+		}
+		for i, c := range e.Checks {
+			where := at(e.Path, c.Line)
+			l.need(key("check", i), where, "%s: this check refuses with its message", n)
+			if c.Same {
+				l.need(key("changes"), where, "%s changes a %s already there", n, words(m.SignIn.Name))
+			}
+			if c.Caller != nil {
+				for j := 1; j < len(c.Caller.Holds); j++ {
+					l.need(key("or", i, j), where, "%s: each side of \"or\" passes", n)
+				}
+			}
+		}
+	}
+}
+
+// keeps lists what each rule about a last holder promises.
+func (l *ledger) keeps(m *model.Model) {
+	for _, k := range m.Keeps {
+		where := at(k.Path, k.Line)
+		key := func(parts ...any) string { return id(append([]any{"keeps", keepName(k)}, parts...)...) }
+		l.need(key(), where, "%s cannot be broken", k.Name)
+		for _, e := range m.Enrolments {
+			if enrolCanLose(m, k, e) {
+				l.need(key(e.Name), where, "%s refuses through %s", k.Name, e.Name)
+				l.need(key(e.Name, "spare"), where, "%s allows %s while another remains", k.Name, e.Name)
 			}
 		}
 	}

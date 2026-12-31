@@ -126,6 +126,9 @@ func (p *Pairing) values(line parser.LinkLine) error {
 
 func (m *Model) pairCheck(p *Pairing, check parser.Check) (*PairCheck, error) {
 	out := &PairCheck{Line: check.Line}
+	if check.Free {
+		return nil, fmt.Errorf("\"has no entity.%s\" does not apply to a many-to-many link", check.Target)
+	}
 	message := check.Message
 	switch {
 	case check.Subject == "" && check.Field != "":
@@ -175,7 +178,7 @@ func (m *Model) pairCheck(p *Pairing, check parser.Check) (*PairCheck, error) {
 		}
 		out.Value, out.Param = check.Value, check.Param
 		switch {
-		case check.Param && (!p.Param || p.Field.Name != check.Field):
+		case check.Param && (!p.Param || p.Field.Name != check.Field || check.ParamName != check.Field):
 			return nil, fmt.Errorf("new-%s is not sent: add \"with %s new-%s\" to the link line", check.Field, check.Field, check.Field)
 		case !check.Param && check.Value != "":
 			if err := fits(p.Pair.Fields[i], check.Value); err != nil {

@@ -21,6 +21,8 @@ type Model struct {
 	Reactions  []*Reaction  // added by AddScenarios
 	Lists      []*List      // added by AddScenarios
 	Pairings   []*Pairing   // added by AddScenarios
+	Enrolments []*Enrolment // added by AddScenarios
+	Keeps      []*Keep      // rules the database keeps
 	Singles    []*Single    // added by AddScenarios
 	Rosters    []*Roster    // added by AddScenarios
 	Warnings   []string     // risky but allowed, added by AddScenarios
@@ -110,6 +112,7 @@ type claim struct {
 type pair struct{ from, to string }
 
 type builder struct {
+	keeps    []*Keep
 	entities map[string]*Entity
 	plurals  map[string]string // plural name to entity name
 	one      map[pair][]claim  // "from has one to", once per link name
@@ -475,6 +478,10 @@ func (b *builder) addRules(files []*parser.File) {
 				continue
 			}
 			names[r.Name] = true
+			if r.Group != "" {
+				b.keep(f.Path, at, e, r)
+				continue
+			}
 
 			i := slices.IndexFunc(e.References, func(x Reference) bool { return x.Name == r.Link })
 			if i < 0 {
@@ -534,7 +541,7 @@ func (b *builder) addRules(files []*parser.File) {
 }
 
 func (b *builder) model() *Model {
-	m := &Model{}
+	m := &Model{Keeps: b.keeps}
 	for _, e := range b.entities {
 		if e.SignIn != "" {
 			m.SignIn = e

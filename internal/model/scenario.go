@@ -166,6 +166,17 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 			errs = append(errs, fmt.Errorf("%s:%d: %s", s.Path, line, fmt.Sprintf(format, args...)))
 		}
 
+		// A link and a value, with nothing created, changes a named record.
+		if s.When == nil && s.Get == nil && len(s.Sets) > 0 && len(s.Links) == 1 &&
+			len(s.Creates)+len(s.Deletes)+len(s.Updates) == 0 {
+			if first, ok := names[s.Name]; ok {
+				fail(s.Line, "the scenario name is already used by %s", first)
+				continue
+			}
+			names[s.Name] = s.Path
+			m.addEnrolment(s, fail)
+			continue
+		}
 		if len(s.Sets) > 0 && len(s.Creates) != 1 {
 			fail(s.Sets[0].Line, "\"update current ...\" only goes with \"create\" for now")
 			continue
@@ -281,6 +292,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 			paths[r.Name], r.Create.Name))
 	})
 	errs = append(errs, m.unlogged()...)
+	errs = append(errs, m.unheard()...)
 	return errors.Join(errs...)
 }
 

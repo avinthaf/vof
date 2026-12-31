@@ -250,6 +250,7 @@ func SchemaOf(m *model.Model) *Schema {
 			s.Rules = append(s.Rules, rule)
 		}
 	}
+	s.Triggers = triggers(m)
 	return s
 }
 

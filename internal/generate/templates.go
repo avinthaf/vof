@@ -329,10 +329,17 @@ type Transactor interface {
 
 import (
 	"context"
+{{- if .Keeps}}
+	"errors"
+{{- end}}
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+{{- if .Keeps}}
+
+	"{{.Module}}/internal/domain"
+{{- end}}
 )
 
 type querier interface {
@@ -346,10 +353,41 @@ type txKey struct{}
 // conn returns the current transaction, or the pool when there is none.
 func conn(ctx context.Context, pool *pgxpool.Pool) querier {
 	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
-		return tx
+		return {{if .Keeps}}kept{tx}{{else}}tx{{end}}
 	}
-	return pool
+	return {{if .Keeps}}kept{pool}{{else}}pool{{end}}
 }
+{{- if .Keeps}}
+
+// kept words the refusals of rules the database keeps.
+type kept struct{ querier }
+
+func (k kept) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tag, err := k.querier.Exec(ctx, sql, args...)
+	return tag, refusal(err)
+}
+
+func (k kept) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return keptRow{k.querier.QueryRow(ctx, sql, args...)}
+}
+
+type keptRow struct{ row pgx.Row }
+
+func (r keptRow) Scan(dest ...any) error { return refusal(r.row.Scan(dest...)) }
+
+func refusal(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.ConstraintName {
+{{- range .Keeps}}
+		case {{printf "%q" .Name}}:
+			return domain.Conflict({{printf "%q" .Message}})
+{{- end}}
+		}
+	}
+	return err
+}
+{{- end}}
 
 // Transactor runs work inside one database transaction.
 type Transactor struct {
@@ -1537,6 +1575,10 @@ func New(db *pgxpool.Pool) (routes http.Handler, run, drain func(context.Context
 {{- range .Rosters}}
 	mux.HandleFunc("GET {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
 		service.New{{.Method}}Service(dal.New{{.Method}}Store(db)))))
+{{- end}}
+{{- range .Enrolments}}
+	mux.HandleFunc("POST {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
+		service.New{{.Method}}Service(dal.New{{.Method}}Store(db), transactor))))
 {{- end}}
 {{- range .Pairings}}
 	mux.HandleFunc("POST {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(

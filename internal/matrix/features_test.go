@@ -423,13 +423,19 @@ var extras = map[string]map[string]string{
 	"team ranks": {
 		"user.entity.vf": "one entity.user has unique email as email, rank as enums \"admin\", \"member\" with default \"member\"\n" +
 			"one entity.user authenticates with email and password\none entity.user may have one entity.team\n",
-		"team.entity.vf": "one entity.team has name\n",
+		"team.entity.vf": "one entity.team has name\n(RULE-001)\ncheck entity.team keeps at least one entity.user with rank \"admin\"\n" +
+			"otherwise fail with \"Keep an admin.\"\n",
 		"hall.entity.vf": "one entity.hall has name, one entity.team\n",
 		"create-team.scenario.vf": "check current entity.user has no entity.team\ncreate one entity.team\nthen link current entity.user to entity.team\n" +
 			"then update current entity.user.rank to \"admin\"\notherwise fail with \"Already in a team.\"\n",
 		"create-hall.scenario.vf": "check current entity.user has one entity.team\ncheck current entity.user has rank \"admin\"\n" +
 			"    or no entity.user has rank \"admin\" in current entity.team\ncreate one entity.hall with name\n" +
 			"then link entity.hall to current entity.team\notherwise fail with \"Join a team.\"\notherwise fail with \"Admins only.\"\n",
+		"add-team-member.scenario.vf": "check current entity.user has one entity.team\ncheck current entity.user has rank \"admin\" in entity.team\n" +
+			"    or no entity.user has rank \"admin\" in entity.team\ncheck entity.user has no entity.team\n    or belongs to current entity.team\n" +
+			"check entity.user has no rank new-rank in entity.team\nthen link entity.user to current entity.team\n" +
+			"then update entity.user.rank to new-rank\notherwise fail with \"No team.\"\notherwise fail with \"Admins only.\"\n" +
+			"otherwise fail with \"Other team.\"\notherwise fail with \"Already {new-rank}.\"\n",
 	},
 	"nobody signs in": {
 		"thing.entity.vf":          "one entity.thing has name with at most 40 characters, size as number\none entity.thing may have note\n",

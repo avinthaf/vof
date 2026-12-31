@@ -174,6 +174,21 @@ func (a *app) expectColumn(table string, id int64, column, kind string, value an
 		id, fmt.Sprint(value))
 }
 
+{{if .Keeps -}}
+// expectRule checks that the database itself refuses a change.
+// An empty message means it must be allowed.
+func (a *app) expectRule(message, query string, args ...any) {
+	a.t.Helper()
+	_, err := a.db.Exec(context.Background(), query, args...)
+	switch {
+	case message == "" && err != nil:
+		a.t.Fatal(err)
+	case message != "" && (err == nil || !strings.Contains(err.Error(), message)):
+		a.t.Errorf("want %q, got %v", message, err)
+	}
+}
+
+{{end -}}
 // expectEmpty checks that a column holds nothing.
 func (a *app) expectEmpty(table string, id int64, column string) {
 	a.t.Helper()

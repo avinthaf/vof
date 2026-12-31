@@ -12,7 +12,18 @@ type Schema struct {
 	Tables  []Table      `json:"tables"`
 	Indexes []Index      `json:"indexes,omitempty"`
 	Rules   []Constraint `json:"rules,omitempty"`
+	// Triggers keep rules that no constraint can.
+	Triggers []Trigger `json:"triggers,omitempty"`
 }
+
+// A Trigger is a function and the trigger that calls it, both one name.
+type Trigger struct {
+	Name string `json:"name"`
+	SQL  string `json:"sql"`
+}
+
+// Dropping the function takes its trigger along, whatever the table is now.
+func (t Trigger) drop() string { return fmt.Sprintf("DROP FUNCTION IF EXISTS %s() CASCADE;\n", t.Name) }
 
 type Table struct {
 	Name    string   `json:"name"`
@@ -164,12 +175,17 @@ func (s *Schema) first() string {
 			unlinks.WriteString(dropConstraint(r.Table, r.Name))
 		}
 	}
+	var triggers, functions strings.Builder
+	for _, t := range s.Triggers {
+		triggers.WriteString(t.SQL)
+		functions.WriteString(t.drop())
+	}
 	up := "-- +goose Up\n" + strings.Join(tables, "\n")
-	for _, block := range []string{keys.String(), indexes.String(), rules.String()} {
+	for _, block := range []string{keys.String(), indexes.String(), rules.String(), triggers.String()} {
 		if block != "" {
 			up += "\n" + block
 		}
 	}
 	slices.Reverse(drops)
-	return up + "\n-- +goose Down\n" + unlinks.String() + strings.Join(drops, "")
+	return up + "\n-- +goose Down\n" + unlinks.String() + strings.Join(drops, "") + functions.String()
 }

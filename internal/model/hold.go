@@ -28,7 +28,11 @@ type SetValue struct {
 func (m *Model) holding(check parser.Check) bool {
 	return m.SignIn != nil && check.Field != "" &&
 		slices.ContainsFunc(append([]parser.Check{check}, check.Or...), func(c parser.Check) bool {
-			return c.Target == "" || c.Nobody && c.Current == m.SignIn.Name && m.pairing(c.Current, c.Target) == nil
+			if c.Target == "" {
+				return true
+			}
+			own := c.Nobody || slices.ContainsFunc(m.SignIn.Fields, func(f parser.Field) bool { return f.Name == c.Field })
+			return own && c.Current == m.SignIn.Name && m.pairing(c.Current, c.Target) == nil
 		})
 }
 
@@ -61,8 +65,8 @@ func (m *Model) holdCheck(out *Check, check parser.Check, c *Create) error {
 			return err
 		}
 		hold := Hold{Field: f, Value: one.Value, Nobody: one.Nobody}
-		switch {
-		case one.Nobody:
+		// "in entity.team" means the one the caller is linked to.
+		if one.Target != "" {
 			path, err := m.through(one.Target)
 			if err != nil {
 				return err
@@ -78,9 +82,9 @@ func (m *Model) holdCheck(out *Check, check parser.Check, c *Create) error {
 				return fmt.Errorf("first add \"check current entity.%s has one entity.%s\": it may have none",
 					me.Name, path.Target)
 			}
-			hold.Among = path
-		case one.Target != "":
-			return fmt.Errorf("write \"current entity.%s has %s ...\" with no \"in\"", me.Name, f.Name)
+			if one.Nobody {
+				hold.Among = path
+			}
 		}
 		out.Holds = append(out.Holds, hold)
 	}
@@ -92,8 +96,8 @@ func (m *Model) holdCheck(out *Check, check parser.Check, c *Create) error {
 // sets reads each "update current ..." line of a create.
 func (m *Model) sets(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
 	for _, line := range s.Sets {
-		if m.SignIn == nil || line.Entity != m.SignIn.Name {
-			fail(line.Line, "only \"current entity.%s\" can be updated here", signInName(m))
+		if m.SignIn == nil || line.Entity != m.SignIn.Name || !line.Current || line.Param {
+			fail(line.Line, "only \"current entity.%s\" can be updated here, with a fixed value", signInName(m))
 			continue
 		}
 		f, err := m.settable(line.Field, line.Value)

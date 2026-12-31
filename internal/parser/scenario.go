@@ -42,9 +42,11 @@ type UpdateLine struct {
 	Line   int
 }
 
-// SetLine reads: update current entity.a.<field> to "value"
+// SetLine reads: update [current] entity.a.<field> to "value"|new-<field>
 type SetLine struct {
 	Entity, Field, Value string
+	Current, Param       bool
+	ParamName            string // what follows "new-"
 	Line                 int
 }
 
@@ -74,6 +76,9 @@ type Check struct {
 	Or      []Check // other membership checks, any of which passes instead
 	// Subject is a record the caller names, as in "entity.user has no ...".
 	Subject    string
+	Free       bool   // "entity.a has no entity.<target>"
+	Same       bool   // ... "or belongs to current entity.<target>"
+	ParamName  string // what follows "new-" for that value
 	TargetLink string // "belongs to entity.board.team" compares with this link
 	Param      bool   // the value is new-<field>, which the caller sends
 	Use        bool   // "check(NAME)" alone: the shared check of that name
@@ -440,6 +445,36 @@ func (p *sentence) condition() (c Check, err error) {
 	return c, nil
 }
 
+// sent reads "new-<name>", a value the caller sends.
+func (p *sentence) sent() (string, bool) {
+	name, ok := strings.CutPrefix(p.peek(), "new-")
+	if !ok || !namePattern.MatchString(name) {
+		return "", false
+	}
+	p.pos++
+	return name, true
+}
+
+// free reads: entity.a has no entity.b [or belongs to current entity.b]
+func (p *sentence) free(c Check) (Check, error) {
+	c.Free = true
+	var err error
+	if c.Target, err = p.entity(); err != nil {
+		return c, err
+	}
+	if p.accept("or", "belongs", "to", "current") {
+		other, err := p.entity()
+		if err != nil {
+			return c, err
+		}
+		if other != c.Target {
+			return c, p.fail("expected entity." + c.Target)
+		}
+		c.Same = true
+	}
+	return c, nil
+}
+
 // ownField reads: <field> "value", with nothing after but "or".
 func (p *sentence) ownField(at int) (Check, bool) {
 	back := p.pos
@@ -456,25 +491,26 @@ func (p *sentence) ownField(at int) (Check, bool) {
 	return c, false
 }
 
-// lacks reads: entity.a has no <field> [of <value>] in entity.b
+// lacks reads: entity.a has no <field> [[of] <value>] in entity.b
 func (p *sentence) lacks(c Check) (Check, error) {
 	c.Subject, c.Record, c.Absent = c.Record, "", true
 	if err := p.expect("no"); err != nil {
 		return c, err
+	}
+	if strings.HasPrefix(p.peek(), "entity.") {
+		return p.free(c)
 	}
 	c.Field = p.peek()
 	if !namePattern.MatchString(c.Field) {
 		return c, p.fail("expected a field name")
 	}
 	p.pos++
-	if p.accept("of") {
-		if p.accept("new-" + c.Field) {
-			c.Param = true
-		} else {
-			var ok bool
-			if c.Value, ok = p.quoted(); !ok {
-				return c, p.fail(`expected a value in "quotes", or new-` + c.Field)
-			}
+	// "of" is optional before the value.
+	of := p.accept("of")
+	if c.ParamName, c.Param = p.sent(); !c.Param {
+		var ok bool
+		if c.Value, ok = p.quoted(); !ok && (of || p.peek() != "in") {
+			return c, p.fail(`expected a value in "quotes", or new-` + c.Field)
 		}
 	}
 	if err := p.expect("in"); err != nil {
@@ -500,7 +536,11 @@ func (p *sentence) belongs(c Check) (Check, error) {
 // update reads: update entity.a [with <name>, ...]
 func (p *sentence) update(s *Scenario, line int) error {
 	if p.accept("current") {
-		return p.setField(s, line)
+		return p.setField(s, line, true)
+	}
+	// "entity.a.<field> to ..." changes one value of a named record.
+	if strings.Count(p.peek(), ".") == 2 {
+		return p.setField(s, line, false)
 	}
 	if !p.accept("one") {
 		p.accept("the")
@@ -527,10 +567,10 @@ func (p *sentence) update(s *Scenario, line int) error {
 	return p.end()
 }
 
-// setField reads the end of: update current entity.a.<field> to "value"
-func (p *sentence) setField(s *Scenario, line int) error {
+// setField reads the end of: update entity.a.<field> to "value"
+func (p *sentence) setField(s *Scenario, line int, current bool) error {
 	name, ok := strings.CutPrefix(p.peek(), "entity.")
-	set := SetLine{Line: line}
+	set := SetLine{Line: line, Current: current}
 	var dotted bool
 	set.Entity, set.Field, dotted = strings.Cut(name, ".")
 	if !ok || !dotted || !namePattern.MatchString(set.Entity) || !namePattern.MatchString(set.Field) {
@@ -540,8 +580,10 @@ func (p *sentence) setField(s *Scenario, line int) error {
 	if err := p.expect("to"); err != nil {
 		return err
 	}
-	if set.Value, ok = p.quoted(); !ok {
-		return p.fail(`expected a value in "quotes"`)
+	if set.ParamName, set.Param = p.sent(); !set.Param {
+		if set.Value, ok = p.quoted(); !ok {
+			return p.fail(`expected a value in "quotes", or new-` + set.Field)
+		}
 	}
 	s.Sets = append(s.Sets, set)
 	return p.end()
@@ -613,7 +655,7 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 	// known refuses an end that nothing has named yet.
 	known := func(end End, at int) error {
 		created := slices.ContainsFunc(s.Creates, func(c CreateLine) bool { return c.Entity == end.Entity })
-		if end.Current || created || alone && !l.Left.Current && !l.Right.Current {
+		if end.Current || created || alone && !l.Left.Current {
 			return nil
 		}
 		p.pos = at

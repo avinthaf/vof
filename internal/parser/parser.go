@@ -167,6 +167,9 @@ func (p *sentence) ruleCheck() error {
 	}
 	r := &Rule{Name: p.rule.name, Line: p.tokens[p.pos].line}
 	p.pos++
+	if strings.HasPrefix(p.peek(), "entity.") {
+		return p.keepRule(r)
+	}
 	r.Link = p.peek()
 	if !namePattern.MatchString(r.Link) || slices.Contains(reserved, r.Link) {
 		return p.fail("expected a link name")
@@ -189,6 +192,38 @@ func (p *sentence) ruleCheck() error {
 	}
 	if r.Other, err = p.entity(); err != nil {
 		return err
+	}
+	p.rule.check, p.rule.line = r, r.Line
+	if p.peek() == "otherwise" {
+		return p.ruleOtherwise()
+	}
+	return p.end()
+}
+
+// keepRule reads: entity.a keeps at least one entity.b with <field> "value"
+func (p *sentence) keepRule(r *Rule) (err error) {
+	if r.Group, err = p.entity(); err != nil {
+		return err
+	}
+	for _, word := range []string{"keeps", "at", "least", "one"} {
+		if err := p.expect(word); err != nil {
+			return err
+		}
+	}
+	if r.Member, err = p.entity(); err != nil {
+		return err
+	}
+	if err := p.expect("with"); err != nil {
+		return err
+	}
+	r.Field = p.peek()
+	if !namePattern.MatchString(r.Field) {
+		return p.fail("expected a field name")
+	}
+	p.pos++
+	var ok bool
+	if r.Value, ok = p.quoted(); !ok {
+		return p.fail(`expected a value in "quotes"`)
 	}
 	p.rule.check, p.rule.line = r, r.Line
 	if p.peek() == "otherwise" {

@@ -403,6 +403,26 @@ This sets a field of the caller after the new record is saved.
 
 Both save together or not at all. They only work with `create` so far.
 
+#### Adding a person to your group
+
+```
+check(CHECK-TEAM-MEMBER)
+check(CHECK-TEAM-ADMIN)
+check entity.user has no entity.team
+    or belongs to current entity.team
+check entity.user has no team-role new-role in entity.team
+then link entity.user to current entity.team
+then update entity.user.team-role to new-role
+```
+
+This builds `POST /team/users` with `userId` and `newRole`, and replies `204`.
+
+The name after `new-` is yours to choose. Use the same one throughout.
+
+The person joins your team, or a teammate's value changes.
+
+A check that they have no team is required, so nobody is moved.
+
 #### Listing members
 
 ```
@@ -597,6 +617,20 @@ The database keeps it too, as a foreign key over two columns. This is the backst
 Moving a user can break a rule too. The database refuses that move while tasks need them.
 
 No scenario can move a user yet. So the service doesn't check moves.
+
+#### Keeping the last one
+
+```
+(RULE-001)
+check entity.team keeps at least one entity.user with team-role "admin"
+otherwise fail with "Team must have at least one admin"
+```
+
+A team cannot lose its only admin. Demoting, moving or deleting them returns `409`.
+
+A team with no admin is left alone. The rule starts once it has one.
+
+A database trigger keeps it, so no request can get around it.
 
 #### Rule names
 
@@ -1327,7 +1361,11 @@ Scroll to pan, pinch to zoom, and drag boxes to move them.
 
 Click a line to read it, such as "One team may have many boards."
 
-The tables come from the entity files, so the diagram can't go stale. `erd.vf` only keeps where each box sits.
+Two buttons at the top pick a schema. One, named after your folder, shows your tables.
+
+`system` shows what `voc` creates for itself: sessions, the outbox and history logs.
+
+The tables come from your `.vf` files, so the diagram can't go stale. `erd.vf` only keeps where each box sits.
 
 `voc erd` prints the same data as JSON.
 

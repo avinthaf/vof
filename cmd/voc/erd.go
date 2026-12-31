@@ -10,19 +10,22 @@ import (
 	"path/filepath"
 	"strings"
 
+	"vof/internal/generate"
 	"vof/internal/model"
 	"vof/internal/parser"
 )
 
 // The diagram is made of tables, as the database has them.
 type diagram struct {
-	Tables []diagramTable `json:"tables"`
-	Links  []diagramLink  `json:"links"`
+	Schemas []string       `json:"schemas"` // the app's own, then "system"
+	Tables  []diagramTable `json:"tables"`
+	Links   []diagramLink  `json:"links"`
 }
 
 type diagramTable struct {
 	ID       string          `json:"id"`
 	Title    string          `json:"title"`
+	Schema   string          `json:"schema"`
 	Junction bool            `json:"junction"` // made for a many-to-many link
 	Columns  []diagramColumn `json:"columns"`
 }
@@ -68,13 +71,21 @@ func addDiagram(root string, out io.Writer) error {
 // erd prints every entity and relationship for the editor to draw.
 func erd(root string, out io.Writer) error {
 	var files []*parser.File
+	var scenarios []*parser.Scenario
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".entity.vf") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".entity.vf") && !strings.HasSuffix(path, ".scenario.vf") {
 			return err
 		}
 		src, err := os.ReadFile(path)
 		if err != nil {
 			return err
+		}
+		// A half-written scenario must not blank the diagram.
+		if strings.HasSuffix(path, ".scenario.vf") {
+			if s, err := parser.ParseScenario(path, string(src)); err == nil {
+				scenarios = append(scenarios, s)
+			}
+			return nil
 		}
 		file, err := parser.Parse(path, string(src))
 		if err != nil {
@@ -90,7 +101,58 @@ func erd(root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(drawing(m))
+	// Scenarios only add system tables here. "voc check" reports their errors.
+	_ = m.AddScenarios(scenarios)
+	full, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	d := drawing(m)
+	d.addSystem(filepath.Base(full), generate.SchemaOf(m))
+	return json.NewEncoder(out).Encode(d)
+}
+
+// addSystem puts your tables under the app's name.
+// The tables voc makes for itself go under "system".
+func (d *diagram) addSystem(app string, s *generate.Schema) {
+	d.Schemas = []string{app}
+	for i := range d.Tables {
+		d.Tables[i].Schema = app
+	}
+	ids := map[string]string{} // by database name
+	for _, t := range d.Tables {
+		ids[t.ID] = t.ID
+	}
+	var system []generate.Table
+	for _, t := range s.Tables {
+		if strings.HasPrefix(t.Name, "vof_") || strings.HasSuffix(t.Label, " history") {
+			system = append(system, t)
+		}
+	}
+	if len(system) == 0 {
+		return
+	}
+	d.Schemas = append(d.Schemas, "system")
+	for _, t := range system {
+		table := diagramTable{ID: t.Name, Title: t.Name, Schema: "system"}
+		for _, c := range t.Columns {
+			column := diagramColumn{Name: c.Name, Type: c.Type, Optional: !c.NotNull && c.Key == ""}
+			switch {
+			case c.Key != "" && strings.Contains(c.Key, "PRIMARY KEY"):
+				column.Key = "PK"
+			case c.References != "":
+				column.Key = "FK"
+				// Only sign-in points out of the system tables.
+				target := strings.TrimSuffix(c.Name, "_id")
+				d.Links = append(d.Links, diagramLink{From: t.Name, To: ids[target], Label: c.Name,
+					FromMany: "0..*", ToOne: "1", About: []string{
+						fmt.Sprintf("One %s may have many sessions.", target),
+						fmt.Sprintf("Each session has one %s.", target)}})
+			}
+			table.Columns = append(table.Columns, column)
+		}
+		d.Tables = append(d.Tables, table)
+	}
 }
 
 func drawing(m *model.Model) diagram {

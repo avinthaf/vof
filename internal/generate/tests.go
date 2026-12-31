@@ -16,6 +16,9 @@ import (
 	"vof/internal/parser"
 )
 
+// quoted matches a Go string.
+var quoted = regexp.MustCompile(`"(\\.|[^"\\])*"`)
+
 // obj is one record a test sets up.
 type obj struct {
 	name   string // the Go variable
@@ -210,7 +213,9 @@ func (s *scene) setup(signIn bool) []string {
 		}
 		lines[i] = made
 		word := regexp.MustCompile(`(^|[^\w"-])` + name + `($|[^\w"=-])`)
-		if slices.ContainsFunc(append(slices.Clone(lines[i+1:]), s.body...), word.MatchString) {
+		// A message may hold the name as a plain word, which is not a use.
+		used := func(line string) bool { return word.MatchString(quoted.ReplaceAllString(line, `""`)) }
+		if slices.ContainsFunc(append(slices.Clone(lines[i+1:]), s.body...), used) {
 			lines[i] = name + " := " + made
 		}
 	}
@@ -502,6 +507,18 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 			return err
 		}
 	}
+	for _, e := range m.Enrolments {
+		w.enrolment(e)
+		if err := done(e.Name); err != nil {
+			return err
+		}
+	}
+	for _, k := range m.Keeps {
+		w.keeps(k)
+		if err := done(keepName(k)); err != nil {
+			return err
+		}
+	}
 	for _, p := range m.Pairings {
 		w.pairing(p)
 		if err := done(p.Name); err != nil {
@@ -523,7 +540,8 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 		Module, SignIn, Field, Table, Key string
 		Factories                         []string
 		Pairs                             bool
-	}{Module: module, Pairs: len(m.ManyToMany) > 0}
+		Keeps                             bool
+	}{Module: module, Pairs: len(m.ManyToMany) > 0, Keeps: len(m.Keeps) > 0}
 	if e := m.SignIn; e != nil {
 		data.SignIn, data.Field, data.Table, data.Key = words(e.Name), ident(e.SignIn), ident(e.Plural), lower(e.SignIn)
 	}

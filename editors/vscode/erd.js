@@ -56,9 +56,9 @@ function register(context, run, project) {
             written(message.positions));
           await vscode.workspace.applyEdit(edit);
         }),
-        // Saving an entity file redraws the diagram.
+        // Saving a spec file redraws the diagram.
         vscode.workspace.onDidSaveTextDocument((saved) => {
-          if (saved.uri.fsPath.endsWith('.entity.vf') && saved.uri.fsPath.startsWith(root + path.sep)) send();
+          if (/\.(entity|scenario)\.vf$/.test(saved.uri.fsPath) && saved.uri.fsPath.startsWith(root + path.sep)) send();
         }),
       ];
       panel.onDidDispose(() => listeners.forEach((l) => l.dispose()));

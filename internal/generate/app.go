@@ -16,15 +16,17 @@ import (
 
 // The data each template needs. One "store" exists per entity the app touches.
 type appData struct {
-	Module    string
-	Stores    []*store
-	SignIn    *signIn // nil when nothing authenticates
-	Reactions []*reaction
-	Lists     bool // some "get" file exists
-	Pairings  []*pairingData
-	Singles   []*singleData
-	Rosters   []*rosterData
-	Tx        bool // a scenario needs a transaction
+	Module     string
+	Stores     []*store
+	SignIn     *signIn // nil when nothing authenticates
+	Reactions  []*reaction
+	Lists      bool // some "get" file exists
+	Pairings   []*pairingData
+	Singles    []*singleData
+	Rosters    []*rosterData
+	Enrolments []*enrolData
+	Keeps      []keepData
+	Tx         bool // a scenario needs a transaction
 }
 
 type store struct {
@@ -790,6 +792,13 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	for _, one := range m.Rosters {
 		data.Rosters = append(data.Rosters, rosterOf(m, module, one))
 	}
+	for _, k := range m.Keeps {
+		data.Keeps = append(data.Keeps, keepData{keepName(k), k.Message})
+	}
+	for _, e := range m.Enrolments {
+		data.Enrolments = append(data.Enrolments, enrolOf(m, module, e))
+		data.Tx = true
+	}
 	for _, p := range m.Pairings {
 		data.Pairings = append(data.Pairings, pairData(m, module, p))
 		data.Tx = true
@@ -861,6 +870,13 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	for _, p := range data.Pairings {
 		for _, layer := range []string{"dac", "dal", "service", "handler"} {
 			if err := render("internal/"+layer+"/"+p.File+".pair_gen.go", "pair-"+layer, p); err != nil {
+				return err
+			}
+		}
+	}
+	for _, one := range data.Enrolments {
+		for _, layer := range []string{"dac", "dal", "service", "handler"} {
+			if err := render("internal/"+layer+"/"+one.File+".enrol_gen.go", "enrol-"+layer, one); err != nil {
 				return err
 			}
 		}
@@ -946,7 +962,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource + pairSource + singleSource + rosterSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource + pairSource + singleSource + rosterSource + enrolSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

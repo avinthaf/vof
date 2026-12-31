@@ -165,7 +165,17 @@ func sameRule(s *Schema, r Constraint) bool {
 
 // statements changes one schema into another, in an order PostgreSQL accepts.
 func statements(from, to *Schema, fills map[string]string) string {
-	var drops, creates, columns, keys, indexes, rules strings.Builder
+	var drops, creates, columns, keys, indexes, rules, triggers strings.Builder
+	for _, t := range from.Triggers {
+		if !slices.Contains(to.Triggers, t) {
+			drops.WriteString(t.drop())
+		}
+	}
+	for _, t := range to.Triggers {
+		if !slices.Contains(from.Triggers, t) {
+			triggers.WriteString(t.SQL)
+		}
+	}
 
 	// Rules go first, foreign keys before the unique keys they use.
 	for _, r := range slices.Backward(from.Rules) {
@@ -242,7 +252,7 @@ func statements(from, to *Schema, fills map[string]string) string {
 	}
 
 	var blocks []string
-	for _, b := range []*strings.Builder{&drops, &creates, &columns, &keys, &indexes, &rules} {
+	for _, b := range []*strings.Builder{&drops, &creates, &columns, &keys, &indexes, &rules, &triggers} {
 		if b.Len() > 0 {
 			blocks = append(blocks, b.String())
 		}

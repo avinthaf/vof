@@ -1,0 +1,16 @@
+(SCENARIO-001)
+check(CHECK-TEAM-MEMBER)
+check(CHECK-TEAM-ADMIN)
+check(CHECK-003) entity.user has no entity.team
+    or belongs to current entity.team
+check(CHECK-004) entity.user has no team-role new-role in entity.team
+then link entity.user to current entity.team
+then update entity.user.team-role to new-role
+otherwise(CHECK-TEAM-MEMBER) fail with "You are not a member of this team."
+otherwise(CHECK-TEAM-ADMIN) fail with "You need to be an admin to add a team member."
+otherwise(CHECK-003) fail with "User is in another team"
+otherwise(CHECK-004) fail with "User already has role {new-role}"
+
+
+
+

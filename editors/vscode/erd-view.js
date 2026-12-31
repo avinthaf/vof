@@ -33,6 +33,10 @@
     button { background: var(--vscode-button-secondaryBackground, #313244);
       color: var(--vscode-button-secondaryForeground, #cdd6f4);
       border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer; }
+    .schemas { position: fixed; left: 12px; top: 12px; display: flex; gap: 6px; }
+    .schemas button.on { background: var(--vscode-button-background, #89b4fa);
+      color: var(--vscode-button-foreground, #1e1e2e); }
+    .box.outside { opacity: 0.5; }
     .error { position: fixed; left: 12px; bottom: 12px; white-space: pre-wrap;
       color: var(--vscode-errorForeground, #f38ba8); }
   `;
@@ -50,13 +54,15 @@
   const tools = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'tools' }));
   const problem = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'error' }));
 
+  const picker = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'schemas' }));
+  let schema = null; // the one on screen
   const about = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'about' }));
   let chosen = null; // the link clicked
 
-  let diagram = { tables: [], links: [] };
+  let diagram = { tables: [], links: [] }; // what is on screen
+  let all = { schemas: [], tables: [], links: [] };
   let places = {};
   let view = { x: 40, y: 40, scale: 1 };
-  let fitted = false;
 
   const height = (t) => HEAD + t.columns.length * ROW + 8;
   const table = (id) => diagram.tables.find((t) => t.id === id);
@@ -81,6 +87,38 @@
       bottom[column] = out[t.id].y + height(t) + 60;
     }
     return out;
+  }
+
+  // One schema's tables. A table they point to elsewhere shows faded.
+  function only(name) {
+    const tables = all.tables.filter((t) => t.schema === name);
+    const links = all.links.filter((l) => tables.some((t) => t.id === l.from)).map((l) => {
+      if (tables.some((t) => t.id === l.to)) return l;
+      const target = all.tables.find((t) => t.id === l.to);
+      const id = `${target.id}@${name}`;
+      if (!tables.some((t) => t.id === id)) {
+        tables.push({ id, title: `${target.title} (${target.schema})`, outside: true,
+          columns: target.columns.filter((c) => c.key === 'PK') });
+      }
+      return { ...l, to: id };
+    });
+    return { tables, links };
+  }
+
+  function show(name) {
+    schema = name;
+    chosen = null;
+    diagram = only(name);
+    draw();
+    fit();
+    picker.replaceChildren();
+    if (all.schemas.length < 2) return;
+    for (const each of all.schemas) {
+      const button = picker.appendChild(document.createElement('button'));
+      button.textContent = each;
+      button.className = each === name ? 'on' : '';
+      button.addEventListener('click', () => show(each));
+    }
   }
 
   const transform = () => world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.scale})`);
@@ -138,7 +176,7 @@
     diagram.links.forEach((l) => drawLink(links, l));
     for (const t of diagram.tables) {
       const at = places[t.id];
-      const box = make('g', { class: t.junction ? 'box junction' : 'box',
+      const box = make('g', { class: `box${t.junction ? ' junction' : ''}${t.outside ? ' outside' : ''}`,
         transform: `translate(${at.x} ${at.y})`, 'data-id': t.id }, world);
       make('rect', { class: 'body', width: WIDTH, height: height(t), rx: 8 }, box);
       make('text', { class: 'title', x: 12, y: 21 }, box, t.title);
@@ -201,7 +239,7 @@
 
   for (const [label, act] of [
     ['−', () => zoom(0.8)], ['+', () => zoom(1.25)], ['Fit', fit],
-    ['Tidy', () => { places = arrange(); draw(); fit(); host.postMessage({ positions: places }); }],
+    ['Tidy', () => { Object.assign(places, arrange()); draw(); fit(); host.postMessage({ positions: places }); }],
   ]) {
     const button = tools.appendChild(document.createElement('button'));
     button.textContent = label;
@@ -212,11 +250,17 @@
     if (data?.error) { problem.textContent = data.error; return; }
     if (!data?.diagram) return; // Not ours.
     problem.textContent = '';
-    diagram = data.diagram;
-    places = arrange();
-    for (const t of diagram.tables) if (data.positions[t.id]) places[t.id] = data.positions[t.id];
-    draw();
-    if (!fitted) { fit(); fitted = true; }
+    all = data.diagram;
+    places = {};
+    for (const name of all.schemas) {
+      diagram = only(name);
+      Object.assign(places, arrange());
+      for (const t of diagram.tables) if (data.positions[t.id]) places[t.id] = data.positions[t.id];
+    }
+    // A redraw keeps your view. The first one fits the boxes.
+    const next = all.schemas.includes(schema) ? schema : all.schemas[0];
+    if (next !== schema) show(next);
+    else { diagram = only(schema); chosen = null; draw(); }
   });
   host.postMessage({ ready: true });
 })();
