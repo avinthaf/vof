@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -39,6 +41,28 @@ type diagramLink struct {
 	Label    string `json:"label"`
 	FromMany string `json:"fromMany"` // how many point at one
 	ToOne    string `json:"toOne"`    // how many each points at
+
+	About []string `json:"about"` // the link in plain sentences
+}
+
+// addDiagram makes the diagram file beside the specs.
+// One that is already there is left alone, as it holds your layout.
+func addDiagram(root string, out io.Writer) error {
+	path := filepath.Join(root, diagramFile)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString("# VOF diagram. Open it to zoom, pan and drag the boxes.\n" +
+		"# The tables come from your entity files. Only positions are kept here.\n")
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "wrote", path)
+	return nil
 }
 
 // erd prints every entity and relationship for the editor to draw.
@@ -95,6 +119,7 @@ func drawing(m *model.Model) diagram {
 			if r.Optional {
 				link.ToOne = "0..1"
 			}
+			link.About = describe(e.Name, e.Plural, r)
 			out.Links = append(out.Links, link)
 		}
 		out.Tables = append(out.Tables, t)
@@ -107,13 +132,53 @@ func drawing(m *model.Model) diagram {
 			need   bool
 		}{{pair.A, pair.NeedA}, {pair.B, pair.NeedB}} {
 			t.Columns = append(t.Columns, diagramColumn{Name: side.entity, Type: side.entity, Key: "FK"})
-			link := diagramLink{From: t.ID, To: side.entity, Label: side.entity, FromMany: "0..*", ToOne: "1"}
+			link := diagramLink{From: t.ID, To: side.entity, Label: side.entity, FromMany: "0..*", ToOne: "1",
+				About: describePair(pair, plural)}
 			out.Links = append(out.Links, link)
 		}
 		for _, f := range pair.Fields {
 			t.Columns = append(t.Columns, column(f))
 		}
 		out.Tables = append(out.Tables, t)
+	}
+	return out
+}
+
+// describe says a link from both ends.
+func describe(name, plural string, r model.Reference) []string {
+	role := ""
+	if r.Name != r.Target {
+		role = ", as its " + r.Name
+	}
+	has, holds := "may have", "has"
+	if r.AtLeastOne {
+		has = "has"
+	}
+	if r.Optional {
+		holds = "may have"
+	}
+	return []string{
+		fmt.Sprintf("One %s %s many %s%s.", r.Target, has, plural, role),
+		fmt.Sprintf("Each %s %s one %s.", name, holds, r.Name),
+	}
+}
+
+// describePair says a many-to-many link, and what each pair keeps.
+func describePair(pair model.ManyToMany, plural map[string]string) []string {
+	side := func(one, other string, need bool) string {
+		has := "may have"
+		if need {
+			has = "has"
+		}
+		return fmt.Sprintf("One %s %s many %s.", one, has, plural[other])
+	}
+	out := []string{side(pair.A, pair.B, pair.NeedA), side(pair.B, pair.A, pair.NeedB)}
+	for _, f := range pair.Fields {
+		kind := f.Type
+		if kind == "enums" {
+			kind = strings.Join(f.Values, " or ")
+		}
+		out = append(out, fmt.Sprintf("Each pair keeps a %s: %s.", f.Name, kind))
 	}
 	return out
 }

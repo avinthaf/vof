@@ -1296,9 +1296,15 @@ The last step can't be written yet.
 
 ### The diagram
 
+`voc build` adds `erd.vf` to the project folder if it's missing.
+
+It never overwrites one, so your layout is safe.
+
 A file named `erd.vf` opens in VS Code as a canvas of every entity and link.
 
 Scroll to pan, pinch to zoom, and drag boxes to move them.
+
+Click a line to read it, such as "One team may have many boards."
 
 The tables come from the entity files, so the diagram can't go stale. `erd.vf` only keeps where each box sits.
 

@@ -22,6 +22,12 @@
     .dim { opacity: 0.6; }
     .key { fill: var(--vscode-charts-orange, #fab387); font-size: 10px; }
     .link { fill: none; stroke: var(--vscode-editorLineNumber-foreground, #7f849c); stroke-width: 1.5; }
+    .hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+    .chosen .link { stroke: var(--vscode-textLink-foreground, #89b4fa); stroke-width: 3; }
+    .about { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: none;
+      padding: 10px 16px; border-radius: 8px; font-size: 13px; line-height: 1.7; white-space: pre;
+      background: var(--vscode-editorWidget-background, #252537);
+      border: 1px solid var(--vscode-textLink-foreground, #89b4fa); }
     .card { font-size: 11px; fill: var(--vscode-charts-green, #a6e3a1); }
     .tools { position: fixed; right: 12px; top: 12px; display: flex; gap: 6px; }
     button { background: var(--vscode-button-secondaryBackground, #313244);
@@ -43,6 +49,9 @@
   const world = make('g', {}, svg);
   const tools = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'tools' }));
   const problem = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'error' }));
+
+  const about = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'about' }));
+  let chosen = null; // the link clicked
 
   let diagram = { tables: [], links: [] };
   let places = {};
@@ -96,7 +105,9 @@
   }
 
   // Each end leaves the side of its box that faces the other one.
-  function drawLink(layer, link) {
+  function drawLink(parent, link) {
+    const index = diagram.links.indexOf(link);
+    const layer = make('g', { class: index === chosen ? 'chosen' : '' }, parent);
     const a = places[link.from], b = places[link.to];
     const from = table(link.from);
     const row = from.columns.findIndex((c) => c.key === 'FK' && c.name === link.label);
@@ -111,8 +122,10 @@
     else if (b.x > a.x + WIDTH) { ax = a.x + WIDTH; ad = 1; bx = b.x; bd = -1; }
     else { ax = a.x + WIDTH; ad = 1; bx = b.x + WIDTH; bd = 1; }
     const bend = Math.max(60, Math.abs(bx - ax) / 2);
-    make('path', { class: 'link',
-      d: `M ${ax} ${ay} C ${ax + ad * bend} ${ay}, ${bx + bd * bend} ${by}, ${bx} ${by}` }, layer);
+    const d = `M ${ax} ${ay} C ${ax + ad * bend} ${ay}, ${bx + bd * bend} ${by}, ${bx} ${by}`;
+    make('path', { class: 'link', d }, layer);
+    // A wider unseen line makes the thin one easy to click.
+    make('path', { class: 'hit', d, 'data-link': index }, layer);
     const card = (x, y, side, text) => make('text', { class: 'card', x: x + side * 6, y: y - 5,
       'text-anchor': side > 0 ? 'start' : 'end' }, layer, text);
     card(ax, ay, ad, link.fromMany);
@@ -141,6 +154,9 @@
         make('title', {}, name, `${c.name}: ${c.type}`);
       });
     }
+    const link = diagram.links[chosen];
+    about.textContent = link ? link.about.join('\n') : '';
+    about.style.display = link ? 'block' : 'none';
     transform();
   }
 
@@ -148,13 +164,15 @@
   svg.addEventListener('pointerdown', (e) => {
     const box = e.target.closest('.box');
     const id = box && box.getAttribute('data-id');
-    drag = { id, x: e.clientX, y: e.clientY, moved: false };
+    const link = e.target.getAttribute('data-link');
+    drag = { id, link, x: e.clientX, y: e.clientY, moved: false };
     svg.setPointerCapture(e.pointerId);
   });
   svg.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!dx && !dy) return;
+    // A small wobble is still a click.
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
     drag.x = e.clientX; drag.y = e.clientY; drag.moved = true;
     if (drag.id) {
       places[drag.id] = { x: places[drag.id].x + dx / view.scale, y: places[drag.id].y + dy / view.scale };
@@ -166,6 +184,11 @@
   });
   const drop = () => {
     if (drag && drag.id && drag.moved) host.postMessage({ positions: places });
+    // Clicking a line shows it. Clicking anywhere else clears it.
+    if (drag && !drag.moved) {
+      chosen = drag.link === null ? null : Number(drag.link);
+      draw();
+    }
     drag = null;
   };
   svg.addEventListener('pointerup', drop);
