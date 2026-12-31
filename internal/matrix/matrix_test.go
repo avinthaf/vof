@@ -262,11 +262,15 @@ func bump(pattern string, by int) func(string) (string, bool) {
 }
 
 var changes = []change{
+	{kind: "anyone may add", file: "add-club-member.scenario.vf", edit: swap(`(has role) "admin" (in entity.club or no [^\n]*)`, "$1 $2")},
+	{kind: "no admin fallback", file: "add-club-member.scenario.vf", edit: swap(` or no [^\n]*`, "")},
+	{kind: "outsiders may be added", file: "add-club-member.scenario.vf", edit: swap(`check entity.user belongs[^\n]*\n((?s:.*))otherwise fail with "Other org."\n`, "$1")},
+	{kind: "may add twice", file: "add-club-member.scenario.vf", edit: swap(`check entity.user has no[^\n]*\n((?s:.*))otherwise fail with "Already [^\n]*\n`, "$1")},
 	{kind: "any role passes", file: "create-job.scenario.vf", edit: swap(`(current entity.user has role) "admin"`, "$1")},
 	{kind: "no other way in", file: "create-job.scenario.vf", edit: swap(` or no [^\n]*`, "")},
 	{kind: "no membership check", file: "create-job.scenario.vf", edit: swap(`(?s)^check [^\n]*\ncheck [^\n]*\n(.*)otherwise [^\n]*\notherwise [^\n]*\n`, "$1")},
 	{kind: "creator gets no role", file: "create-club.scenario.vf", edit: swap(` with role "admin"`, "")},
-	{kind: "creator does not join", file: "create-club.scenario.vf", edit: swap(`then link [^\n]*\n`, "")},
+	{kind: "creator does not join", file: "create-club.scenario.vf", edit: swap(`then link entity.club to current entity.user[^\n]*\n`, "")},
 	{kind: "list wants admins", file: "view-jobs.scenario.vf", edit: swap(`has role`, `has role "admin"`)},
 	{kind: "no list check", file: "view-jobs.scenario.vf", edit: swap(`(?s)^check [^\n]*\n(.*)otherwise [^\n]*\n`, "$1")},
 	{kind: "no membership rule", file: "job.entity.vf", edit: swap(`check doer[^\n]*\notherwise [^\n]*\n`, "")},

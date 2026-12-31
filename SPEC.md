@@ -277,7 +277,7 @@ then link entity.board to current entity.user with role "admin"
 
 This adds the pair. A required value with no default must be stated.
 
-Only the new record and `current` entity.user can be paired so far.
+After `create`, only the new record and `current` entity.user can be paired.
 
 #### Checking membership
 
@@ -306,6 +306,37 @@ check current entity.user has role "admin" in entity.board
 It says nothing about the caller. Add a membership check, or anyone signed in passes.
 
 `or` only joins membership checks about the same record, for now.
+
+#### Adding someone else
+
+A scenario with only a `link` line adds a pair the caller names.
+
+```
+check current entity.user has role "admin" in entity.board
+check entity.user belongs to entity.board.team
+check entity.user has no role of new-role in entity.board
+then link entity.board to entity.user with role new-role
+otherwise ...
+```
+
+It builds `POST /boards/{id}/users` with `{"userId": 3, "newRole": "admin"}`.
+
+If the pair exists, `link` changes its value. A success returns `204`.
+
+| Wording | Meaning |
+|---|---|
+| `entity.user` (no `current`) | the user the caller names |
+| `new-role` | a value for `role` that the caller sends |
+| `with role "member"` | a fixed value instead |
+| `{new-role}` in a message | the value sent |
+
+A check about the caller returns `403`. A check about the named user returns `409`.
+
+An unknown user returns `422`, but only after the caller's checks pass.
+
+The board stays locked while the checks run. So two requests can't both pass them.
+
+Only one such scenario per pair yet. It can't remove a pair.
 
 #### Rules on membership
 
@@ -465,6 +496,8 @@ A scenario says what one request does. Its lines run from top to bottom.
 check[(<name>)] current entity.<a> has [no | one] entity.<b>
 check[(<name>)] current entity.<a> has <field> ["<value>"] in entity.<b>
 check[(<name>)] no entity.<a> has <field> ["<value>"] in entity.<b>
+check[(<name>)] entity.<a> has no <field> [of ("<value>" | new-<field>)] in entity.<b>
+check[(<name>)] entity.<a> belongs to entity.<b>.<link>
 check[(<name>)] <link> belongs to current entity.<b>
 check[(<name>)] entity.<a> belongs to current entity.<b> [via entity.<a>.<link>]
 [then] create one entity.<a> [with <fields>]
@@ -1031,7 +1064,7 @@ It does not build these yet:
 - an update that moves a record a rule depends on
 - a delete that could leave a `has many` side empty
 - moving a record that is already linked
-- adding someone else to a many-to-many link, removing a pair, or changing its values
+- removing a pair from a many-to-many link
 - a membership check on an `update` or `delete`
 
 For now, a request scenario needs one `create`, `update`, `delete` or `get` line.

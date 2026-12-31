@@ -20,6 +20,7 @@ type appData struct {
 	SignIn    *signIn // nil when nothing authenticates
 	Reactions []*reaction
 	Lists     bool // some "get" file exists
+	Pairings  []*pairingData
 	Tx        bool // a scenario needs a transaction
 }
 
@@ -751,6 +752,11 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		}
 	}
 
+	for _, p := range m.Pairings {
+		data.Pairings = append(data.Pairings, pairData(m, module, p))
+		data.Tx = true
+	}
+
 	render := func(path, name string, value any) error {
 		var out bytes.Buffer
 		out.WriteString(Header + "\n")
@@ -814,6 +820,13 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		shared["internal/service/vof_decimal_gen.go"] = "service-decimal"
 	}
 
+	for _, p := range data.Pairings {
+		for _, layer := range []string{"dac", "dal", "service", "handler"} {
+			if err := render("internal/"+layer+"/"+p.File+".pair_gen.go", "pair-"+layer, p); err != nil {
+				return err
+			}
+		}
+	}
 	for path, name := range shared {
 		if err := render(path, name, data); err != nil {
 			return err
@@ -881,7 +894,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource + pairSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

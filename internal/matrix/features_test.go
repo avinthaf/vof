@@ -395,13 +395,19 @@ var extras = map[string]map[string]string{
 		"tell-checker.scenario.vf": "when entity.job.checker is set\nthen create entity.note with body = \"Check it\", user = entity.job.checker\n",
 	},
 	"membership": {
-		"user.entity.vf": "one entity.user has unique email as email, name\none entity.user authenticates with email and password\n" +
+		"user.entity.vf": "one entity.user has unique email as email, name\none entity.user may have one entity.org\none entity.user authenticates with email and password\n" +
 			"one entity.user may have many entity.clubs\n",
-		"club.entity.vf": "one entity.club has name\none entity.club may have many entity.users\n" +
+		"club.entity.vf": "one entity.club has name, one entity.org\none entity.club may have many entity.users\n" +
 			"    with role as enums \"admin\", \"member\" with default \"member\"\n",
 		"job.entity.vf": "one entity.job has title, one entity.club\none entity.job may have one entity.user with fieldname doer\n" +
 			"check doer has role in the entity.club\notherwise fail with \"Not in this club.\"\n",
-		"create-club.scenario.vf": "create one entity.club with name\nthen link entity.club to current entity.user with role \"admin\"\n",
+		"org.entity.vf":           "one entity.org has name\n",
+		"create-club.scenario.vf": "check current entity.user has one entity.org\ncreate one entity.club with name\nthen link entity.club to current entity.org\nthen link entity.club to current entity.user with role \"admin\"\notherwise fail with \"Join an org.\"\n",
+		"add-club-member.scenario.vf": "check current entity.user has role in entity.club\n" +
+			"check current entity.user has role \"admin\" in entity.club or no entity.user has role \"admin\" in entity.club\n" +
+			"check entity.user belongs to entity.club.org\ncheck entity.user has no role of new-role in entity.club\n" +
+			"then link entity.club to entity.user with role new-role\notherwise fail with \"Members only.\"\n" +
+			"otherwise fail with \"Admins only.\"\notherwise fail with \"Other org.\"\notherwise fail with \"Already {new-role}.\"\n",
 		"create-job.scenario.vf": "check current entity.user has role in entity.club\n" +
 			"check current entity.user has role \"admin\" in entity.club or no entity.user has role \"admin\" in entity.club\ncreate one entity.job with title, club, doer?\n" +
 			"otherwise fail with \"Members only.\"\notherwise fail with \"Admins only.\"\n",

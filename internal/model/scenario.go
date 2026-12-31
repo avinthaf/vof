@@ -131,6 +131,7 @@ type Check struct {
 
 // Part is a piece of a message: plain text, or a value to look up.
 type Part struct {
+	Param   string // the value the caller sends, in a link request
 	Text    string
 	Field   string     // set for a lookup
 	Through *Reference // nil reads the signed-in record itself
@@ -149,6 +150,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 	deleted := map[string]string{}
 	updated := map[string]string{}
 	listed := map[string]string{}
+	paired := map[string]string{}
 	names := map[string]string{}
 	var whens []*parser.Scenario
 	for _, s := range scenarios {
@@ -170,6 +172,20 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 			continue
 		}
 
+		// A link with nothing else is a request of its own.
+		if len(s.Creates)+len(s.Deletes)+len(s.Updates) == 0 && len(s.Links) == 1 {
+			if first, ok := names[s.Name]; ok {
+				fail(s.Line, "the scenario name is already used by %s", first)
+				continue
+			}
+			names[s.Name] = s.Path
+			m.addPairing(s, paired, fail)
+			continue
+		}
+		if slices.ContainsFunc(s.Checks, func(c parser.Check) bool { return c.Subject != "" }) {
+			fail(s.Line, "only a link request can check an entity the caller names, for now")
+			continue
+		}
 		if len(s.Creates)+len(s.Deletes)+len(s.Updates) != 1 {
 			fail(s.Line, "a scenario needs exactly one \"create\", \"update\" or \"delete\" line for now")
 			continue
@@ -715,6 +731,9 @@ func (m *Model) memberCheck(out *Check, check parser.Check, c *Create) error {
 func (m *Model) join(c *Create, pair ManyToMany, l parser.LinkLine) error {
 	given := map[string]bool{}
 	for _, set := range l.With {
+		if set.Param {
+			return fmt.Errorf("new-%s only works in a file with just a link line", set.Field)
+		}
 		i := slices.IndexFunc(pair.Fields, func(f parser.Field) bool { return f.Name == set.Field })
 		switch {
 		case i < 0:

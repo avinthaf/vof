@@ -490,6 +490,12 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 			return err
 		}
 	}
+	for _, p := range m.Pairings {
+		w.pairing(p)
+		if err := done(p.Name); err != nil {
+			return err
+		}
+	}
 	for _, r := range m.Reactions {
 		w.reaction(r)
 		if err := done(r.Name); err != nil {

@@ -65,8 +65,12 @@ type Check struct {
 	Value   string  // empty when any value will do
 	Nobody  bool    // "no entity.user has ...": nobody is paired that way
 	Or      []Check // other membership checks, any of which passes instead
-	Message string  // from the matching "otherwise"
-	Line    int
+	// Subject is a record the caller names, as in "entity.user has no ...".
+	Subject    string
+	TargetLink string // "belongs to entity.board.team" compares with this link
+	Param      bool   // the value is new-<field>, which the caller sends
+	Message    string // from the matching "otherwise"
+	Line       int
 }
 
 // CreateLine reads: create one entity.a [with ...]
@@ -95,6 +99,7 @@ type LinkLine struct {
 // Set reads: with <field> "value"
 type Set struct {
 	Field, Value string
+	Param        bool // new-<field>: the caller sends the value
 }
 
 // End is one side of a link.
@@ -348,6 +353,9 @@ func (p *sentence) condition() (c Check, err error) {
 			if c.Record, err = p.entity(); err != nil {
 				return c, err
 			}
+			if p.accept("has") {
+				return p.lacks(c)
+			}
 		} else {
 			c.Link = p.peek()
 			if !namePattern.MatchString(c.Link) {
@@ -355,8 +363,16 @@ func (p *sentence) condition() (c Check, err error) {
 			}
 			p.pos++
 		}
-		for _, word := range []string{"belongs", "to", "current"} {
+		for _, word := range []string{"belongs", "to"} {
 			if err := p.expect(word); err != nil {
+				return c, err
+			}
+		}
+		if c.Record != "" && !p.accept("current") {
+			return p.belongs(c)
+		}
+		if c.Record == "" {
+			if err := p.expect("current"); err != nil {
 				return c, err
 			}
 		}
@@ -372,6 +388,47 @@ func (p *sentence) condition() (c Check, err error) {
 		c.Via = rest
 		p.pos++
 	}
+	return c, nil
+}
+
+// lacks reads: entity.a has no <field> [of <value>] in entity.b
+func (p *sentence) lacks(c Check) (Check, error) {
+	c.Subject, c.Record, c.Absent = c.Record, "", true
+	if err := p.expect("no"); err != nil {
+		return c, err
+	}
+	c.Field = p.peek()
+	if !namePattern.MatchString(c.Field) {
+		return c, p.fail("expected a field name")
+	}
+	p.pos++
+	if p.accept("of") {
+		if p.accept("new-" + c.Field) {
+			c.Param = true
+		} else {
+			var ok bool
+			if c.Value, ok = p.quoted(); !ok {
+				return c, p.fail(`expected a value in "quotes", or new-` + c.Field)
+			}
+		}
+	}
+	if err := p.expect("in"); err != nil {
+		return c, err
+	}
+	var err error
+	c.Target, err = p.entity()
+	return c, err
+}
+
+// belongs reads the end of: entity.a belongs to entity.b.<link>
+func (p *sentence) belongs(c Check) (Check, error) {
+	c.Subject, c.Record = c.Record, ""
+	target, link, ok := strings.Cut(strings.TrimPrefix(p.peek(), "entity."), ".")
+	if !strings.HasPrefix(p.peek(), "entity.") || !ok || !namePattern.MatchString(target) || !namePattern.MatchString(link) {
+		return c, p.fail(`expected "current" or entity.<name>.<link>`)
+	}
+	c.Target, c.TargetLink = target, link
+	p.pos++
 	return c, nil
 }
 
@@ -461,22 +518,35 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 		if end.Entity, err = p.entity(); err != nil {
 			return end, err
 		}
-		created := slices.ContainsFunc(s.Creates, func(c CreateLine) bool { return c.Entity == end.Entity })
-		if !end.Current && !created {
-			p.pos--
-			return end, p.fail("this is used before it is introduced")
-		}
 		return end, nil
+	}
+	// A link with nothing else joins two records the caller names.
+	alone := len(s.Creates)+len(s.Updates)+len(s.Deletes) == 0
+	// known refuses an end that nothing has named yet.
+	known := func(end End, at int) error {
+		created := slices.ContainsFunc(s.Creates, func(c CreateLine) bool { return c.Entity == end.Entity })
+		if end.Current || created || alone && !l.Left.Current && !l.Right.Current {
+			return nil
+		}
+		p.pos = at
+		return p.fail("this is used before it is introduced")
 	}
 
 	var err error
 	if l.Left, err = side(); err != nil {
 		return err
 	}
+	leftAt := p.pos - 1
 	if err := p.expect("to"); err != nil {
 		return err
 	}
 	if l.Right, err = side(); err != nil {
+		return err
+	}
+	if err := known(l.Left, leftAt); err != nil {
+		return err
+	}
+	if err := known(l.Right, p.pos-1); err != nil {
 		return err
 	}
 	if p.accept("via") {
@@ -495,8 +565,10 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 			}
 			p.pos++
 			var ok bool
-			if set.Value, ok = p.quoted(); !ok {
-				return p.fail(`expected a value in "quotes"`)
+			if set.Param = p.accept("new-" + set.Field); !set.Param {
+				if set.Value, ok = p.quoted(); !ok {
+					return p.fail(`expected a value in "quotes"`)
+				}
 			}
 			l.With = append(l.With, set)
 			if !p.accept(",") && !p.accept("and") {

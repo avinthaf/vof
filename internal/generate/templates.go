@@ -1530,6 +1530,11 @@ func New(db *pgxpool.Pool) (routes http.Handler, run, drain func(context.Context
 {{- end}}
 {{- end}}
 
+{{- range .Pairings}}
+	mux.HandleFunc("POST {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
+		service.New{{.Method}}Service(dal.New{{.Method}}Store(db), transactor))))
+{{- end}}
+
 	// Refuse requests that another website makes a browser send.
 	return http.NewCrossOriginProtection().Handler(mux), run, drain
 }

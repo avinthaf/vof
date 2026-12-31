@@ -359,6 +359,7 @@ func obligations(m *model.Model) *ledger {
 		}
 	}
 
+	l.pairings(m)
 	l.unused(m, entity)
 	return l
 }
@@ -432,6 +433,9 @@ func (l *ledger) unused(m *model.Model, entity map[string]*model.Entity) {
 		}
 	}
 	for _, link := range m.ManyToMany {
+		if slices.ContainsFunc(m.Pairings, func(p *model.Pairing) bool { return p.Pair.A == link.A && p.Pair.B == link.B }) {
+			continue
+		}
 		if slices.ContainsFunc(m.Creates, func(c *model.Create) bool {
 			return slices.ContainsFunc(c.Joins, func(j model.Join) bool { return j.Pair.A == link.A && j.Pair.B == link.B })
 		}) {
@@ -445,4 +449,34 @@ func (l *ledger) unused(m *model.Model, entity map[string]*model.Entity) {
 func (l *ledger) never(key, where, format string, args ...any) {
 	l.need(key, where, format, args...)
 	l.why[key] = "no scenario reaches this line"
+}
+
+// pairings lists what each link request promises.
+func (l *ledger) pairings(m *model.Model) {
+	for _, p := range m.Pairings {
+		n, here := p.Name, at(p.Path, p.Line)
+		key := func(parts ...any) string { return id(append([]any{"pair", n}, parts...)...) }
+		l.need(key("works"), here, "%s pairs the two records", n)
+		if len(sendable(p)) > 1 {
+			l.need(key("changes"), here, "%s changes a pair already there", n)
+		}
+		l.need(key("signed-out"), here, "%s refuses a signed-out caller", n)
+		l.need(key("required"), here, "%s needs its values sent", n)
+		l.need(key("unknown"), here, "%s refuses a %s that does not exist", n, words(p.Member.Name))
+		if p.Param && p.Field.Type == "enums" {
+			l.need(key("bad"), here, "%s refuses an unknown %s", n, p.Field.Name)
+		}
+		for i, check := range p.Checks {
+			where := at(p.Path, check.Line)
+			l.need(key("check", i), where, "%s: this check refuses with its message", n)
+			if c := check.Caller; c != nil {
+				if _, ok := otherValue(c); ok {
+					l.need(key("wrong", i), where, "%s: the wrong %s is refused", n, c.Member.Field)
+				}
+				for j := range c.Or {
+					l.need(key("or", i, j+1), where, "%s: each side of \"or\" passes", n)
+				}
+			}
+		}
+	}
 }
