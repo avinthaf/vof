@@ -69,7 +69,7 @@ func joins(m *model.Model, j model.Join, e *model.Entity, owner *store) add {
 	}
 	out.Query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, columns, values)
 	owner.Joins = append(owner.Joins, out)
-	return add{out.Method, "store"}
+	return add{Method: out.Method, Dep: "store", NewFirst: true}
 }
 
 var memberSource = replaceTildes(`

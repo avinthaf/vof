@@ -60,12 +60,25 @@ export async function createTeam(_: Result, form: FormData) {
   return send('POST', '/teams', { name: text(form, 'name') });
 }
 
-const fields = ['title', 'description', 'status', 'priority', 'estimate', 'dueDate', 'assigneeId'];
+export async function createBoard(_: Result, form: FormData) {
+  const description = text(form, 'description');
+  return send('POST', '/boards', { title: text(form, 'title'), ...(description ? { description } : {}) });
+}
+
+// addMember adds someone to a board, or changes their role there.
+export async function addMember(_: Result, form: FormData) {
+  return send('POST', `/boards/${Number(form.get('boardId'))}/users`, {
+    userId: Number(form.get('userId')),
+    newRole: text(form, 'newRole'),
+  });
+}
+
+const fields = ['title', 'description', 'status', 'priority', 'estimate', 'dueDate', 'assigneeId', 'boardId'];
 
 function value(key: string, raw: string) {
   if (raw === '') return null;
   if (key === 'estimate') return toApi(raw);
-  return key === 'assigneeId' ? Number(raw) : raw;
+  return key === 'assigneeId' || key === 'boardId' ? Number(raw) : raw;
 }
 
 // badEstimate explains an estimate we can't read.

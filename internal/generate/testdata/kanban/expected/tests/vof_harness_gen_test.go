@@ -79,6 +79,11 @@ func start(t *testing.T) *app {
 		t.Fatal(err)
 	}
 
+	// Each table counts from its own start, so swapped IDs never match.
+	if _, err := files.Exec(separateIDs); err != nil {
+		t.Fatal(err)
+	}
+
 	db, err := pgxpool.New(context.Background(), u.String())
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +92,18 @@ func start(t *testing.T) *app {
 	routes, _, drain := server.New(db)
 	return &app{t: t, db: db, routes: routes, drain: drain}
 }
+
+const separateIDs = `DO $$
+DECLARE name text; start bigint := 1000;
+BEGIN
+	FOR name IN SELECT table_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND column_name = 'id' AND is_identity = 'YES'
+		ORDER BY table_name
+	LOOP
+		EXECUTE format('ALTER TABLE %I ALTER COLUMN id RESTART WITH %s', name, start);
+		start := start + 1000;
+	END LOOP;
+END $$`
 
 // next numbers values, so unique ones never clash.
 func (a *app) next() int {

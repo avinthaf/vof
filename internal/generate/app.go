@@ -176,7 +176,11 @@ type own struct {
 	Optional          bool
 }
 
-type add struct{ Method, Dep string }
+type add struct {
+	Method, Dep string
+	// NewFirst passes the new record's ID before the signed-in one.
+	NewFirst bool
+}
 
 type dep struct{ Var, Target string }
 
@@ -514,7 +518,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			holder := get(m.SignIn)
 			method := "Set" + exported(b.Reference.Name)
 			holder.Setters = append(holder.Setters, linkMethod{Rules: broken(m, m.SignIn, b.Reference.Name), Method: method, Query: fmt.Sprintf("UPDATE %s SET %s_id = $2 WHERE id = $1", holder.Table, snake(b.Reference.Name))})
-			out.Adds = append(out.Adds, add{method, use(e, m.SignIn)})
+			out.Adds = append(out.Adds, add{Method: method, Dep: use(e, m.SignIn)})
 		}
 		for _, j := range c.Joins {
 			out.Adds = append(out.Adds, joins(m, j, e, get(e)))

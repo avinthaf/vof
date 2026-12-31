@@ -15,8 +15,9 @@ export type Task = {
   dueDate: string | null;
   assigneeId: number | null;
   reporterId: number;
-  teamId: number;
+  boardId: number;
 };
+export type BoardInfo = { id: number; title: string; description: string | null; teamId: number };
 export type User = { id: number; name: string; email: string; teamId: number | null };
 export type Notification = { id: number; title: string; createdAt: string };
 export type Page<T> = { items: T[]; nextCursor?: string | null };

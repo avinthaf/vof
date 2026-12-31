@@ -7,7 +7,12 @@ import { ActionForm } from './ActionForm';
 import { statuses, TaskFields } from './TaskFields';
 import { button, quiet } from './ui';
 
-export function Board({ tasks, users, me }: { tasks: Task[]; users: User[]; me?: number }) {
+export function Board({ boardId, tasks, users, me }: {
+  boardId: number;
+  tasks: Task[];
+  users: User[];
+  me?: number;
+}) {
   const [open, setOpen] = useState<Task | 'new' | null>(null);
   const [error, setError] = useState('');
   const [, start] = useTransition();
@@ -80,6 +85,7 @@ export function Board({ tasks, users, me }: { tasks: Task[]; users: User[]; me?:
               submit={open === 'new' ? 'Create' : 'Save'}
               onDone={close}
             >
+              {open === 'new' && <input type="hidden" name="boardId" value={boardId} />}
               <TaskFields task={open === 'new' ? undefined : open} users={users} />
             </ActionForm>
             {open !== 'new' && open.reporterId === me && (

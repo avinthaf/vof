@@ -567,7 +567,7 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 		return record, err
 	}
 {{- range .Create.Adds}}
-	if err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}}, record.ID); err != nil {
+	if err := s.{{.Dep}}.{{.Method}}(ctx, {{if .NewFirst}}record.ID, in.{{$.Create.Current}}{{else}}in.{{$.Create.Current}}, record.ID{{end}}); err != nil {
 		return record, err
 	}
 {{- end}}
