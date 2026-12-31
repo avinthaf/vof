@@ -34,6 +34,7 @@ type Risk struct {
 	What    string   // the change, in the words of the .vf files
 	Why     string   // what can go wrong
 	Instead []string // what you can do
+	Draft   string   // the line for the changes file, if there is one
 }
 
 func (r Risk) String() string {
@@ -46,15 +47,79 @@ func (r Risk) String() string {
 
 // Migration is the SQL that turns the old schema into the new one.
 // It is empty when nothing changed, or when there are risks.
-func Migration(old, new *Schema) (string, []Risk) {
-	if risks := scan(old, new); len(risks) > 0 {
-		return "", risks
+func Migration(old, new *Schema, answers []Answer) (string, []Risk, error) {
+	old = old.clone()
+	var up, down []string
+	allowed := map[string]bool{} // what may be removed
+	fills := map[string]string{} // by label
+	// Renames come first, so later lines can use the new names.
+	for _, a := range answers {
+		if a.Verb != "rename" {
+			continue
+		}
+		u, d, err := rename(old, new, a)
+		if err != nil {
+			return "", nil, err
+		}
+		up, down = append(up, u...), append(down, d...)
 	}
-	up := statements(old, new)
-	if up == "" {
-		return "", nil
+	for _, a := range answers {
+		switch a.Verb {
+		case "remove":
+			t, _ := old.find(a.Target)
+			still, _ := new.find(a.Target)
+			if t < 0 || still >= 0 {
+				return "", nil, fmt.Errorf("%s:%d: %s is not something your .vf files removed", ChangesFile, a.Line, a.Target)
+			}
+			allowed[a.Target] = true
+		case "populate":
+			t, c := new.find(a.Target)
+			if c < 0 {
+				return "", nil, fmt.Errorf("%s:%d: there is no field called %s", ChangesFile, a.Line, a.Target)
+			}
+			column := new.Tables[t].Columns[c]
+			ot, oc := old.find(a.Target)
+			if !column.NotNull || oc >= 0 && old.Tables[ot].Columns[oc].NotNull {
+				return "", nil, fmt.Errorf("%s:%d: %s has not just become required", ChangesFile, a.Line, a.Target)
+			}
+			if a.Value == "" {
+				continue // still a question
+			}
+			if err := fill(column, a); err != nil {
+				return "", nil, err
+			}
+			fills[a.Target] = a.Value
+		}
 	}
-	return "-- +goose Up\n" + up + "\n-- +goose Down\n" + statements(new, old), nil
+	if risks := scan(old, new, allowed, fills); len(risks) > 0 {
+		return "", risks, nil
+	}
+
+	forward := strings.Join(up, "")
+	if more := statements(old, new, fills); more != "" {
+		if forward != "" {
+			forward += "\n"
+		}
+		forward += more
+	}
+	if forward == "" {
+		return "", nil, nil
+	}
+	// A removed column comes back empty, so it cannot be required.
+	undo := old.clone()
+	for i, t := range undo.Tables {
+		for j, c := range t.Columns {
+			if allowed[c.Label] {
+				undo.Tables[i].Columns[j].NotNull = false
+			}
+		}
+	}
+	back := statements(new, undo, nil)
+	if len(allowed) > 0 {
+		back = "-- Removed data does not come back.\n" + back
+	}
+	slices.Reverse(down)
+	return "-- +goose Up\n" + forward + "\n-- +goose Down\n" + back + strings.Join(down, ""), nil, nil
 }
 
 func find[T any](list []T, name string, of func(T) string) (T, bool) {
@@ -86,7 +151,7 @@ func sameRule(s *Schema, r Constraint) bool {
 }
 
 // statements changes one schema into another, in an order PostgreSQL accepts.
-func statements(from, to *Schema) string {
+func statements(from, to *Schema, fills map[string]string) string {
 	var drops, creates, columns, keys, indexes, rules strings.Builder
 
 	// Rules go first, foreign keys before the unique keys they use.
@@ -115,13 +180,20 @@ func statements(from, to *Schema) string {
 		for _, c := range t.Columns {
 			was, ok := old.column(c.Name)
 			if !ok {
-				fmt.Fprintf(&columns, "ALTER TABLE %s ADD COLUMN %s %s;\n", t.Name, c.Name, c.definition())
+				value, filled := fills[c.Label]
+				added := c
+				added.NotNull = c.NotNull && !filled
+				fmt.Fprintf(&columns, "ALTER TABLE %s ADD COLUMN %s %s;\n", t.Name, c.Name, added.definition())
+				if filled {
+					fmt.Fprintf(&columns, "UPDATE %s SET %s = %s;\n", t.Name, c.Name, quoteSQL(value))
+					fmt.Fprintf(&columns, "ALTER TABLE %s ALTER COLUMN %s SET NOT NULL;\n", t.Name, c.Name)
+				}
 				if c.Late {
 					keys.WriteString(addForeignKey(t.Name, c))
 				}
 				continue
 			}
-			alter(&columns, &keys, t.Name, was, c)
+			alter(&columns, &keys, t.Name, was, c, fills)
 		}
 		for _, was := range old.Columns {
 			if _, ok := t.column(was.Name); !ok {
@@ -166,7 +238,7 @@ func statements(from, to *Schema) string {
 }
 
 // alter changes one column that both schemas have.
-func alter(columns, keys *strings.Builder, table string, was, c Column) {
+func alter(columns, keys *strings.Builder, table string, was, c Column, fills map[string]string) {
 	change := func(format string, args ...any) {
 		fmt.Fprintf(columns, "ALTER TABLE %s ALTER COLUMN %s "+format+";\n", append([]any{table, c.Name}, args...)...)
 	}
@@ -190,6 +262,9 @@ func alter(columns, keys *strings.Builder, table string, was, c Column) {
 	switch {
 	case c.NotNull == was.NotNull:
 	case c.NotNull:
+		if value, filled := fills[c.Label]; filled {
+			fmt.Fprintf(columns, "UPDATE %s SET %s = %s WHERE %s IS NULL;\n", table, c.Name, quoteSQL(value), c.Name)
+		}
 		change("SET NOT NULL")
 	default:
 		change("DROP NOT NULL")
@@ -218,11 +293,12 @@ func length(typ string) (int, bool) {
 
 // scan finds the changes that could lose data, or fail on rows you have.
 // It reads only the two schemas, so it assumes every table has rows.
-func scan(old, new *Schema) []Risk {
+func scan(old, new *Schema, allowed map[string]bool, fills map[string]string) []Risk {
 	var risks []Risk
 	add := func(what, why string, instead ...string) {
-		risks = append(risks, Risk{what, why, instead})
+		risks = append(risks, Risk{What: what, Why: why, Instead: instead})
 	}
+	drafted := func(line string) { risks[len(risks)-1].Draft = line }
 	expand := func(first, fill, last string) []string {
 		return []string{
 			"Use expand and contract:",
@@ -235,31 +311,48 @@ func scan(old, new *Schema) []Risk {
 	for _, was := range old.Tables {
 		t, ok := new.table(was.Name)
 		if !ok {
-			add(was.Label+" is gone", "Dropping the "+was.Name+" table deletes its rows.",
-				"Put it back. voc cannot remove things yet.",
-				"If you renamed it, voc cannot rename things yet either.")
+			if !allowed[was.Label] {
+				add(was.Label+" is gone", "Dropping the "+was.Name+" table deletes its rows.",
+					"To delete them, add to "+ChangesFile+": remove "+was.Label,
+					"voc cannot rename an entity yet.")
+				drafted("# remove " + was.Label)
+			}
 			continue
 		}
-		var gone, fresh []string
+		var gone, fresh []Column
 		for _, c := range was.Columns {
 			if _, ok := t.column(c.Name); !ok {
-				gone = append(gone, c.Label)
+				gone = append(gone, c)
 			}
 		}
 		for _, c := range t.Columns {
 			if _, ok := was.column(c.Name); !ok {
-				fresh = append(fresh, c.Label)
+				fresh = append(fresh, c)
 			}
 		}
-		for _, label := range gone {
-			instead := []string{"Keep the old line until you no longer need the data.",
-				"voc cannot remove things yet."}
-			if len(fresh) > 0 {
-				instead = append(instead, "If you renamed it to "+strings.Join(fresh, " or ")+", voc cannot rename things yet.")
-			}
-			add(label+" is gone", "Dropping its column deletes the data in it.", instead...)
+		// One column gone and one like it added looks like a rename.
+		alike := func(list []Column, c Column) []Column {
+			return slices.DeleteFunc(slices.Clone(list), func(x Column) bool {
+				return x.Type != c.Type || x.References != c.References
+			})
 		}
-
+		guessed := map[string]bool{}
+		for _, c := range gone {
+			if allowed[c.Label] {
+				continue
+			}
+			likely := alike(fresh, c)
+			add(c.Label+" is gone", "Dropping its column deletes the data in it.",
+				"To delete it, add to "+ChangesFile+": remove "+c.Label)
+			drafted("# remove " + c.Label)
+			if len(likely) == 1 && len(alike(gone, c)) == 1 {
+				to := likely[0].Label[strings.LastIndex(likely[0].Label, ".")+1:]
+				line := Answer{Verb: "rename", Target: c.Label, Value: to}.String()
+				risks[len(risks)-1].Instead = append(risks[len(risks)-1].Instead, "If you renamed it: "+line)
+				drafted(line + "\n# Or, if it was not renamed:\n# remove " + c.Label)
+				guessed[likely[0].Label] = true
+			}
+		}
 		for _, c := range t.Columns {
 			before, ok := was.column(c.Name)
 			if !ok {
@@ -268,10 +361,15 @@ func scan(old, new *Schema) []Risk {
 						"voc cannot write this change yet.")
 					continue
 				}
-				if c.NotNull && c.Default == "" {
-					add(c.Label+" is new and required", "Rows already in "+t.Name+" would have no value for it.",
-						expand("Make it optional, with \"may have\".", "Give every existing row a value.",
+				if _, filled := fills[c.Label]; c.NotNull && c.Default == "" && !filled && !guessed[c.Label] {
+					what, why := c.Label+" is new and required", "Rows already in "+t.Name+" would have no value for it."
+					if c.References != "" {
+						add(what, why, expand("Make it optional, with \"may have\".", "Give every existing row a value.",
 							"Require it again, with \"has\".")...)
+					} else {
+						add(what, why, "Add to "+ChangesFile+": populate "+c.Label+" with <value>")
+						drafted(Answer{Verb: "populate", Target: c.Label}.String())
+					}
 				}
 				continue
 			}
@@ -288,9 +386,10 @@ func scan(old, new *Schema) []Risk {
 					expand("Add a new field with the new type, as \"may have\".", "Copy the values across.",
 						"Remove the old field.")...)
 			}
-			if c.NotNull && !before.NotNull {
+			if _, filled := fills[c.Label]; c.NotNull && !before.NotNull && !filled {
 				add(c.Label+" is now required", "Rows with no value would stop the migration.",
-					"Keep it optional. voc cannot write this change yet.")
+					"Add to "+ChangesFile+": populate "+c.Label+" with <value>")
+				drafted(Answer{Verb: "populate", Target: c.Label}.String())
 			}
 			for _, v := range before.Values {
 				if len(c.Values) > 0 && !slices.Contains(c.Values, v) {

@@ -67,7 +67,8 @@ func main() {
 	var scenarios []*parser.Scenario
 	failed := false
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".vf") {
+		// The changes file answers "voc migrate". It defines nothing.
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".vf") || d.Name() == generate.ChangesFile {
 			return err
 		}
 		src, err := os.ReadFile(path)

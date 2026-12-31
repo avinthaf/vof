@@ -69,7 +69,7 @@ func build(out string, m *model.Model, module string, log io.Writer) (map[string
 			return nil, err
 		}
 		files[generate.MigrationFile] = output
-		if sql, risks := generate.Migration(h.snapshot, schema); sql != "" || len(risks) > 0 {
+		if sql, risks, err := generate.Migration(h.snapshot, schema, nil); sql != "" || len(risks) > 0 || err != nil {
 			fmt.Fprintln(log, "\nwarning: the database is behind your .vf files. Run: voc migrate")
 		}
 		return files, nil
@@ -104,17 +104,45 @@ func migrate(out string, m *model.Model, module string, log io.Writer) error {
 		fmt.Fprintln(log, "nothing to migrate")
 		return saveSnapshot(out, schema, log)
 	}
-	sql, risks := generate.Migration(h.snapshot, schema)
+	changes := filepath.Join(out, generate.ChangesFile)
+	written, err := os.ReadFile(changes)
+	drafting := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !drafting {
+		return err
+	}
+	answers, err := generate.ParseChanges(string(written))
+	if err != nil {
+		return err
+	}
+	sql, risks, err := generate.Migration(h.snapshot, schema, answers)
+	if err != nil {
+		return err
+	}
 	if len(risks) > 0 {
 		var list []string
 		for _, r := range risks {
 			list = append(list, r.String())
 		}
-		return fmt.Errorf("nothing was written. These changes are risky:\n\n%s", strings.Join(list, "\n\n"))
+		next := "Finish " + changes + ", then run voc migrate again."
+		if drafting {
+			if err := os.WriteFile(changes, []byte(generate.Draft(risks)), 0o644); err != nil {
+				return err
+			}
+			next = "A draft is in " + changes + ". Check it, then run voc migrate again."
+		}
+		return fmt.Errorf("no migration was written. These changes are risky:\n\n%s\n\n%s", strings.Join(list, "\n\n"), next)
 	}
 	if sql == "" {
 		fmt.Fprintln(log, "nothing to migrate")
 		return nil
+	}
+	// The migration keeps a record of your answers.
+	if len(answers) > 0 {
+		var record string
+		for _, a := range answers {
+			record += "-- " + a.String() + "\n"
+		}
+		sql = record + sql
 	}
 	last := 0
 	for _, path := range h.migrations {
@@ -130,5 +158,13 @@ func migrate(out string, m *model.Model, module string, log io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(log, "wrote", path)
-	return saveSnapshot(out, schema, log)
+	if err := saveSnapshot(out, schema, log); err != nil {
+		return err
+	}
+	// Its lines are done. Left behind, they would be wrong next time.
+	if !drafting {
+		fmt.Fprintln(log, "removed", changes)
+		return os.Remove(changes)
+	}
+	return nil
 }

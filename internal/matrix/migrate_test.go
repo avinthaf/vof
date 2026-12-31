@@ -30,6 +30,15 @@ func psql(t *testing.T, database, sql string) string {
 	return out.String()
 }
 
+func createdb(t *testing.T, name string) string {
+	t.Helper()
+	create := exec.Command("docker", "exec", os.Getenv("MATRIX_CONTAINER"), "createdb", "-U", "postgres", name)
+	if out, err := create.CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	return name
+}
+
 // shape lists what a database holds. Column order is left out.
 const shape = `
 SELECT 'column', table_name, column_name, data_type, character_maximum_length, is_nullable, column_default, is_identity
@@ -127,19 +136,15 @@ func TestMigrate(t *testing.T) {
 	if os.Getenv("MATRIX_CONTAINER") == "" {
 		t.Fatal("set MATRIX_CONTAINER")
 	}
-	database := func(name string) string {
-		create := exec.Command("docker", "exec", os.Getenv("MATRIX_CONTAINER"), "createdb", "-U", "postgres", name)
-		if out, err := create.CombinedOutput(); err != nil {
-			t.Fatal(string(out))
-		}
-		return name
-	}
 	var schemas []*generate.Schema
 	var fresh []string
 	for i, v := range versions {
 		s := schemaOf(t, maps.Clone(v))
-		db := database(fmt.Sprintf("fresh%d", i))
-		sql, risks := generate.Migration(&generate.Schema{}, s)
+		db := createdb(t, fmt.Sprintf("fresh%d", i))
+		sql, risks, err := generate.Migration(&generate.Schema{}, s, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(risks) > 0 {
 			t.Fatal(risks)
 		}
@@ -148,15 +153,18 @@ func TestMigrate(t *testing.T) {
 		fresh = append(fresh, psql(t, db, shape))
 	}
 
-	db := database("migrated")
-	first, _ := generate.Migration(&generate.Schema{}, schemas[0])
+	db := createdb(t, "migrated")
+	first, _, _ := generate.Migration(&generate.Schema{}, schemas[0], nil)
 	psql(t, db, up(first))
 	// Rows already there must survive every step.
 	psql(t, db, "INSERT INTO teams (name) VALUES ('t'); INSERT INTO items (title, team_id) VALUES ('old', 1), ('older', 1);")
 
 	var steps []string
 	for i := 1; i < len(schemas); i++ {
-		sql, risks := generate.Migration(schemas[i-1], schemas[i])
+		sql, risks, err := generate.Migration(schemas[i-1], schemas[i], nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(risks) > 0 {
 			t.Fatalf("version %d: %v", i+1, risks)
 		}
@@ -175,5 +183,67 @@ func TestMigrate(t *testing.T) {
 		if got := psql(t, db, shape); got != fresh[i] {
 			t.Errorf("down to version %d differs\n%s\n--- migrated\n%s\n--- fresh\n%s", i+1, down(steps[i]), got, fresh[i])
 		}
+	}
+}
+
+// Answers keep the data while names and requirements change.
+func TestMigrateAnswers(t *testing.T) {
+	if os.Getenv("MATRIX_CONTAINER") == "" {
+		t.Fatal("set MATRIX_CONTAINER")
+	}
+	before := map[string]string{
+		"team.entity.vf": "one entity.team has name\n",
+		"user.entity.vf": "one entity.user has unique email as email\none entity.user authenticates with email and password\n" +
+			"one entity.user may have one entity.team\n",
+		"item.entity.vf": "one entity.item has unique title with at most 20 characters, size as enums \"a\", \"b\", one entity.team\n" +
+			"one entity.item may have one entity.user with fieldname helper\none entity.item may have priority as enums \"low\", \"high\"\n" +
+			"one entity.item may have estimate as number\n" +
+			"check helper belongs to the entity.team\notherwise fail with \"No.\"\n",
+		"create-item.scenario.vf": "create one entity.item\n",
+		"view-items.scenario.vf":  "get entity.items for current entity.team\n    order by entity.item.title ascending\n",
+	}
+	after := maps.Clone(before)
+	after["item.entity.vf"] = "one entity.item has unique name with at most 20 characters, shape as enums \"a\", \"b\", one entity.team\n" +
+		"one entity.item may have one entity.user with fieldname owner\none entity.item has priority as enums \"low\", \"high\"\n" +
+		"one entity.item has count as number\n" +
+		"check owner belongs to the entity.team\notherwise fail with \"No.\"\n"
+	after["view-items.scenario.vf"] = "get entity.items for current entity.team\n    order by entity.item.name ascending\n"
+	answers, err := generate.ParseChanges("rename entity.item.title to name\nrename entity.item.size to shape\n" +
+		"rename entity.item.helper to owner\nremove entity.item.estimate\n" +
+		"populate entity.item.priority with \"low\"\npopulate entity.item.count with 7\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	migration := func(from, to *generate.Schema, answers []generate.Answer) string {
+		sql, risks, err := generate.Migration(from, to, answers)
+		if err != nil || len(risks) > 0 {
+			t.Fatal(err, risks)
+		}
+		return sql
+	}
+	old, new := schemaOf(t, before), schemaOf(t, after)
+	shapes := map[string]string{}
+	for name, s := range map[string]*generate.Schema{"old_answers": old, "new_answers": new} {
+		database := createdb(t, name)
+		psql(t, database, up(migration(&generate.Schema{}, s, nil)))
+		shapes[name] = psql(t, database, shape)
+	}
+
+	db := createdb(t, "answered")
+	psql(t, db, up(migration(&generate.Schema{}, old, nil)))
+	psql(t, db, "INSERT INTO teams (name) VALUES ('t'); INSERT INTO items (title, size, team_id) VALUES ('kept', 'b', 1);")
+	sql := migration(old, new, answers)
+	psql(t, db, up(sql))
+	if got := psql(t, db, shape); got != shapes["new_answers"] {
+		t.Errorf("migrated differs from fresh\n%s\n--- migrated\n%s\n--- fresh\n%s", sql, got, shapes["new_answers"])
+	}
+	if got := strings.TrimSpace(psql(t, db, "SELECT name, shape, priority, count FROM items")); got != "kept|b|low|7" {
+		t.Errorf("data is %q", got)
+	}
+	psql(t, db, down(sql))
+	// The removed column comes back, and both its copies are optional.
+	if got := psql(t, db, shape); got != shapes["old_answers"] {
+		t.Errorf("down differs\n%s\n--- migrated\n%s\n--- old\n%s", down(sql), got, shapes["old_answers"])
 	}
 }

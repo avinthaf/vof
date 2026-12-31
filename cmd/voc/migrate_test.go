@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"vof/internal/generate"
@@ -61,5 +62,19 @@ func TestBuildThenMigrate(t *testing.T) {
 	}
 	if read("db/migrations/00003_changes.sql") != "" {
 		t.Error("a risky change wrote a file")
+	}
+	// The draft deletes nothing until you say so.
+	if got := read(generate.ChangesFile); !strings.Contains(got, "\n# remove entity.thing.note\n") {
+		t.Errorf("draft is %q", got)
+	}
+	if err := migrate(out, old, "app", io.Discard); err == nil {
+		t.Error("an untouched draft removed a column")
+	}
+	os.WriteFile(filepath.Join(out, generate.ChangesFile), []byte("remove entity.thing.note\n"), 0o644)
+	if err := migrate(out, old, "app", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read("db/migrations/00003_changes.sql"), "DROP COLUMN note") || read(generate.ChangesFile) != "" {
+		t.Error("the answer was not used up")
 	}
 }

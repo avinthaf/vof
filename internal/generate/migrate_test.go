@@ -8,13 +8,21 @@ import (
 	"vof/internal/parser"
 )
 
-func schema(t *testing.T, entity string) *Schema {
+func schema(t *testing.T, entity string, more ...string) *Schema {
 	t.Helper()
 	f, err := parser.Parse("thing.entity.vf", entity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _, err := model.Build([]*parser.File{f})
+	files := []*parser.File{f}
+	for _, text := range more {
+		box, err := parser.Parse("box.entity.vf", text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, box)
+	}
+	m, _, err := model.Build(files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,9 +47,12 @@ func TestMigration(t *testing.T) {
 		{"a new type", strings.Replace(old, "may have note", "may have note as number", 1), "", "changed type"},
 		{"now required", strings.Replace(old, "may have note", "has note", 1), "", "now required"},
 		{"now unique", strings.Replace(old, "has name", "has unique name", 1), "", "now unique"},
-		{"new and required", old + "one entity.thing has score as number", "", "expand and contract"},
+		{"new and required", old + "one entity.thing has score as number", "", "populate entity.thing.score"},
 	} {
-		sql, risks := Migration(schema(t, old), schema(t, c.new))
+		sql, risks, err := Migration(schema(t, old), schema(t, c.new), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		up, _, _ := strings.Cut(sql, "-- +goose Down")
 		var said []string
 		for _, r := range risks {
@@ -54,5 +65,34 @@ func TestMigration(t *testing.T) {
 		case c.risk == "" && (len(risks) > 0 || !strings.Contains(up, c.sql) || (c.sql == "") != (sql == "")):
 			t.Errorf("%s: want %q, got %q and %q", c.name, c.sql, sql, all)
 		}
+	}
+}
+
+func TestRequiredLink(t *testing.T) {
+	const box = "one entity.box has name"
+	const thing = "one entity.thing has name\n"
+	_, risks, err := Migration(schema(t, thing, box), schema(t, thing+"one entity.thing has one entity.box", box), nil)
+	if err != nil || len(risks) != 1 || !strings.Contains(risks[0].String(), "expand and contract") {
+		t.Error(err, risks)
+	}
+}
+
+func TestParseChanges(t *testing.T) {
+	got, err := ParseChanges("# note\nrename entity.a.b to c\n\nremove entity.a.d\n" +
+		"populate entity.a.e with \"two words\"\npopulate entity.a.f with 3\npopulate entity.a.g with ?\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, a := range got {
+		lines = append(lines, a.String())
+	}
+	want := "rename entity.a.b to c|remove entity.a.d|populate entity.a.e with \"two words\"|" +
+		"populate entity.a.f with \"3\"|populate entity.a.g with ?"
+	if strings.Join(lines, "|") != want {
+		t.Error(lines)
+	}
+	if _, err := ParseChanges("delete everything"); err == nil {
+		t.Error("an unknown line was accepted")
 	}
 }

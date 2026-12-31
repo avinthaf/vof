@@ -1010,19 +1010,49 @@ If a migration was never applied anywhere, you may delete `db/migrations` and bu
 
 #### Risky changes
 
-`voc migrate` lists every risky change and writes nothing.
+`voc migrate` lists every risky change and writes no migration.
 
 It assumes every table has rows. It never connects to your database.
 
-- anything removed or renamed
-- a new required field or link with no default
+The first time, it drafts `changes.vf` beside your entity files. You finish it and run again.
+
+It never overwrites a `changes.vf` you already have.
+
+#### The changes file
+
+```
+rename entity.task.title to name
+remove entity.task.estimate
+populate entity.task.priority with "medium"
+```
+
+| Line | Meaning |
+|---|---|
+| `rename` | keeps the data under the new name |
+| `remove` | deletes a field, link or entity, with its data |
+| `populate` | gives existing rows a value for a newly required field |
+
+`#` starts a comment line. A draft comments out every `remove`, so you switch it on.
+
+A draft guesses a rename when one field goes and a similar one appears. Check the guess.
+
+`with ?` means not answered yet.
+
+After writing the migration, `voc` copies your lines into it and deletes `changes.vf`.
+
+Going down restores a removed column, but not its data.
+
+#### No line yet
+
+- populating a link, such as a required `board`
+- renaming an entity
 - a type change, a tighter limit, or a removed enum value
 - a new `unique`, or a new rule, on data you already have
 - turning on sign-in for an entity that exists
 
-Where it helps, `voc` suggests **expand and contract**: add, move the data, then tighten.
+For a required link, `voc` suggests **expand and contract**: add, move the data, then tighten.
 
-The last step can't be written yet. Answering risky changes is not built.
+The last step can't be written yet.
 
 ## 10. Errors and warnings
 
