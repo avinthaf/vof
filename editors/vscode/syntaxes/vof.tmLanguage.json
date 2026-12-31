@@ -31,8 +31,17 @@
       "match": "(?<=\\bas )(text|number|decimal|date|datetime|yes-no|email|enums|time-dd:hh:mm)(?![\\w-])"
     },
     {
-      "name": "keyword.control.vof",
-      "match": "(?<![\\w.-])(when|check|then|otherwise|do nothing|is set|is not|is|limit to|starting after|updates in|creation|deletion|order by|descending|ascending|for)(\\([^)]*\\))?(?![\\w-])"
+      "match": "(?<![\\w.-])(when|check|then|otherwise|do nothing|is set|is not|is|limit to|starting after|updates in|creation|deletion|order by|descending|ascending|for)(?:(\\()([^)]*)(\\)))?(?![\\w-])",
+      "captures": {
+        "1": { "name": "keyword.control.vof" },
+        "3": { "name": "constant.numeric.label.vof" }
+      }
+    },
+    {
+      "match": "^\\s*\\(([A-Za-z][\\w-]*)\\)\\s*$",
+      "captures": {
+        "1": { "name": "constant.numeric.label.vof" }
+      }
     },
     {
       "name": "keyword.control.vof",
