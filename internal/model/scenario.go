@@ -145,7 +145,10 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 	scenarios = slices.Clone(scenarios)
 	slices.SortFunc(scenarios, func(a, b *parser.Scenario) int { return cmp.Compare(a.Path, b.Path) })
 
-	var errs []error
+	scenarios, errs := m.useShared(scenarios)
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
 	seen := map[string]string{} // entity to scenario path
 	deleted := map[string]string{}
 	updated := map[string]string{}

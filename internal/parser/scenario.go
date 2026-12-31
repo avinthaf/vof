@@ -69,6 +69,7 @@ type Check struct {
 	Subject    string
 	TargetLink string // "belongs to entity.board.team" compares with this link
 	Param      bool   // the value is new-<field>, which the caller sends
+	Use        bool   // "check(NAME)" alone: the shared check of that name
 	Message    string // from the matching "otherwise"
 	Line       int
 }
@@ -202,44 +203,41 @@ func statements(src string) [][]token {
 	return all
 }
 
-// pair gives each check its message, by name or else in order.
+// pair gives each check its message. A name joins two lines that both
+// carry it. The rest go together in the order written.
 func pair(path string, checks []Check, fails []failLine) error {
 	at := func(line int, message string) error {
 		return fmt.Errorf("%s:%d: %s", path, line, message)
 	}
-	named := 0
-	for _, c := range checks {
-		if c.Name != "" {
-			named++
-		}
-	}
-	for _, f := range fails {
-		if f.name != "" {
-			named++
-		}
-	}
-	if named != 0 && named != len(checks)+len(fails) {
-		line := 1
-		if len(fails) > 0 {
-			line = fails[0].line
-		}
-		return at(line, `name every "check" and "otherwise", or none of them`)
-	}
-
+	match := make([]int, len(checks))
 	used := make([]bool, len(fails))
-	for i := range checks {
-		c := &checks[i]
-		if c.Name != "" && slices.ContainsFunc(checks[:i], func(o Check) bool { return o.Name == c.Name }) {
+	for i, c := range checks {
+		match[i] = -1
+		if c.Name == "" {
+			continue
+		}
+		if slices.ContainsFunc(checks[:i], func(o Check) bool { return o.Name == c.Name }) {
 			return at(c.Line, "two checks share the name "+c.Name)
 		}
-		j := i
-		if c.Name != "" {
-			j = slices.IndexFunc(fails, func(f failLine) bool { return f.name == c.Name })
+		if j := slices.IndexFunc(fails, func(f failLine) bool { return f.name == c.Name }); j >= 0 {
+			match[i], used[j] = j, true
 		}
-		if j < 0 || j >= len(fails) {
-			return at(c.Line, `this "check" needs an "otherwise fail with" line`)
+	}
+
+	next := 0
+	for i := range checks {
+		c := &checks[i]
+		j := match[i]
+		if j < 0 {
+			for next < len(fails) && used[next] {
+				next++
+			}
+			// Two different names never pair, so a typo is caught.
+			if next == len(fails) || c.Name != "" && fails[next].name != "" {
+				return at(c.Line, `this "check" needs an "otherwise fail with" line`)
+			}
+			j, used[next] = next, true
 		}
-		used[j] = true
 		c.Message = fails[j].message
 	}
 	if i := slices.Index(used, false); i >= 0 {
@@ -301,24 +299,38 @@ func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 }
 
 func (p *sentence) check(s *Scenario, name string, line int) error {
-	c, err := p.condition()
+	if name != "" && p.pos == len(p.tokens) {
+		s.Checks = append(s.Checks, Check{Name: name, Line: line, Use: true})
+		return nil
+	}
+	c, err := p.conditions(line)
 	if err != nil {
 		return err
 	}
-	c.Name, c.Line = name, line
+	c.Name = name
+	s.Checks = append(s.Checks, c)
+	return p.end()
+}
+
+// conditions reads one check, and any "or" after it.
+func (p *sentence) conditions(line int) (Check, error) {
+	c, err := p.condition()
+	if err != nil {
+		return c, err
+	}
+	c.Line = line
 	for p.accept("or") {
 		other, err := p.condition()
 		if err != nil {
-			return err
+			return c, err
 		}
 		if c.Field == "" || other.Field == "" {
-			return p.fail(`"or" only joins "has <field> in" checks so far`)
+			return c, p.fail(`"or" only joins "has <field> in" checks so far`)
 		}
 		other.Line = line
 		c.Or = append(c.Or, other)
 	}
-	s.Checks = append(s.Checks, c)
-	return p.end()
+	return c, nil
 }
 
 // condition reads what one check asks.

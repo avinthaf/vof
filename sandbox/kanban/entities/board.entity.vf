@@ -7,4 +7,9 @@ one entity.board may have many entity.users
 # Because the user entity also has the many relationship, the compiler knows to build a boards_users junction table
 # the with line species a field that needs to go into that table
 
+(CHECK-BOARD-MEMBER)
+check current entity.user has role in entity.board
 
+(CHECK-BOARD-ADMIN)
+check current entity.user has role "admin" in entity.board
+    or no entity.user has role "admin" in entity.board

@@ -1,10 +1,9 @@
-check(CHECK-001) current entity.user has role in entity.board
-check(CHECK-002) current entity.user has role "admin" in entity.board
-    or no entity.user has role "admin" in entity.board
+check(CHECK-BOARD-MEMBER)
+check(CHECK-BOARD-ADMIN)
 check(CHECK-003) entity.user belongs to entity.board.team
 check(CHECK-004) entity.user has no role of new-role in entity.board
 then link entity.board to entity.user with role new-role
-otherwise(CHECK-001) fail with "You are not a member of this board."
-otherwise(CHECK-002) fail with "You need to be an admin to add a member to this board"
+otherwise(CHECK-BOARD-MEMBER) fail with "You are not a member of this board."
+otherwise(CHECK-BOARD-ADMIN) fail with "You need to be an admin to add a board member"
 otherwise(CHECK-003) fail with "User does not belong to the right team"
 otherwise(CHECK-004) fail with "User already has the {new-role} role on this board"

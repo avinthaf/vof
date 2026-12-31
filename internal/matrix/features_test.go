@@ -398,7 +398,9 @@ var extras = map[string]map[string]string{
 		"user.entity.vf": "one entity.user has unique email as email, name\none entity.user may have one entity.org\none entity.user authenticates with email and password\n" +
 			"one entity.user may have many entity.clubs\n",
 		"club.entity.vf": "one entity.club has name, one entity.org\none entity.club may have many entity.users\n" +
-			"    with role as enums \"admin\", \"member\" with default \"member\"\n",
+			"    with role as enums \"admin\", \"member\" with default \"member\"\n" +
+			"(CHECK-CLUB-MEMBER)\ncheck current entity.user has role in entity.club\n" +
+			"(CHECK-CLUB-ADMIN)\ncheck current entity.user has role \"admin\" in entity.club or no entity.user has role \"admin\" in entity.club\n",
 		"job.entity.vf": "one entity.job has title, one entity.club\none entity.job may have one entity.user with fieldname doer\n" +
 			"check doer has role in the entity.club\notherwise fail with \"Not in this club.\"\n",
 		"org.entity.vf":           "one entity.org has name\n",
@@ -408,9 +410,8 @@ var extras = map[string]map[string]string{
 			"check entity.user belongs to entity.club.org\ncheck entity.user has no role of new-role in entity.club\n" +
 			"then link entity.club to entity.user with role new-role\notherwise fail with \"Members only.\"\n" +
 			"otherwise fail with \"Admins only.\"\notherwise fail with \"Other org.\"\notherwise fail with \"Already {new-role}.\"\n",
-		"create-job.scenario.vf": "check current entity.user has role in entity.club\n" +
-			"check current entity.user has role \"admin\" in entity.club or no entity.user has role \"admin\" in entity.club\ncreate one entity.job with title, club, doer?\n" +
-			"otherwise fail with \"Members only.\"\notherwise fail with \"Admins only.\"\n",
+		"create-job.scenario.vf": "check(CHECK-CLUB-MEMBER)\ncheck(CHECK-CLUB-ADMIN)\ncreate one entity.job with title, club, doer?\n" +
+			"otherwise(CHECK-CLUB-MEMBER) fail with \"Members only.\"\notherwise(CHECK-CLUB-ADMIN) fail with \"Admins only.\"\n",
 		"update-job.scenario.vf": "update entity.job with title, doer\n",
 		"view-jobs.scenario.vf": "check current entity.user has role in entity.club\nget entity.jobs for entity.club\n" +
 			"limit to page-size with default 2 and at most 5\nstarting after cursor\notherwise fail with \"Members only.\"\n",

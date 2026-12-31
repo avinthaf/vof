@@ -307,6 +307,40 @@ It says nothing about the caller. Add a membership check, or anyone signed in pa
 
 `or` only joins membership checks about the same record, for now.
 
+#### Shared checks
+
+A check about the caller can be written once, in an entity file.
+
+```
+(CHECK-BOARD-MEMBER)
+check current entity.user has role in entity.board
+
+(CHECK-BOARD-ADMIN)
+check current entity.user has role "admin" in entity.board
+    or no entity.user has role "admin" in entity.board
+```
+
+A scenario uses it by name, and writes its own message.
+
+```
+check(CHECK-BOARD-MEMBER)
+...
+otherwise(CHECK-BOARD-MEMBER) fail with "You are not a member of this board."
+```
+
+| | Rule | Shared check |
+|---|---|---|
+| Asks | is this record valid? | may you do this? |
+| Starts with | a link name | `current` or `no` |
+| `otherwise` | in the entity file | in each scenario |
+| Name | optional | required, starting `CHECK-` |
+
+Each name is unique across all entity files.
+
+Its `otherwise` pairs like any other: by name, or else in order.
+
+A shared check that nothing uses gets a warning.
+
 #### Adding someone else
 
 A scenario with only a `link` line adds a pair the caller names.
@@ -538,9 +572,11 @@ otherwise(CHECK-001) fail with "Join a team first"
 otherwise(CHECK-002) fail with "Assignee does not belong to team: {current entity.team.name}"
 ```
 
-Without names, they pair in order **(proposed)**. The first `check` takes the first `otherwise`.
+A name joins two lines only when both carry it.
 
-Then both counts must match. Don't mix named and unnamed lines **(proposed)**.
+All other lines pair in order. The first `check` left takes the first `otherwise` left.
+
+The counts must match. Two lines with different names never pair.
 
 Checks run from the top. The first failure stops the request **(proposed)**.
 

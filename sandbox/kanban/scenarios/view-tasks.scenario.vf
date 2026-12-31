@@ -1,3 +1,3 @@
-check current entity.user has role in entity.board
+check(CHECK-BOARD-MEMBER)
 get entity.tasks for entity.board
 otherwise fail with "You are not a member of this board."

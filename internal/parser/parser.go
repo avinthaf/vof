@@ -73,6 +73,12 @@ func (p *sentence) parse() error {
 		return p.fail("a rule name goes on its own line")
 	}
 	if p.peek() == "check" {
+		if p.pos+1 < len(p.tokens) && (p.tokens[p.pos+1].text == "current" || p.tokens[p.pos+1].text == "no") {
+			return p.sharedCheck()
+		}
+		if strings.HasPrefix(p.rule.name, sharedPrefix) {
+			return p.fail(`"CHECK-" names a shared check, which asks about "current entity.<name>"`)
+		}
 		return p.ruleCheck()
 	}
 	if p.peek() == "otherwise" {
@@ -123,6 +129,34 @@ func (p *sentence) parse() error {
 		return p.end()
 	}
 	return p.items(optional)
+}
+
+const sharedPrefix = "CHECK-"
+
+// sharedCheck reads a check that scenarios use by name:
+//
+//	(CHECK-BOARD-MEMBER)
+//	check current entity.user has role in entity.board
+func (p *sentence) sharedCheck() error {
+	if p.rule.check != nil {
+		return p.fail(`the rule above still needs its "otherwise" line`)
+	}
+	if !strings.HasPrefix(p.rule.name, sharedPrefix) {
+		return p.fail(`a check about the caller needs a name above it, such as "(CHECK-BOARD-MEMBER)"`)
+	}
+	line := p.tokens[p.pos].line
+	p.pos++
+	c, err := p.conditions(line)
+	if err != nil {
+		return err
+	}
+	if p.peek() == "otherwise" {
+		return p.fail(`each scenario writes its own "otherwise" for a shared check`)
+	}
+	c.Name = p.rule.name
+	p.file.Checks = append(p.file.Checks, c)
+	*p.rule = pendingRule{}
+	return p.end()
 }
 
 // check reads: check <link> belongs to the entity.<other>

@@ -1,6 +1,5 @@
-check(CHECK-001) current entity.user has role in entity.board
-check(CHECK-002) current entity.user has role "admin" in entity.board
-    or no entity.user has role "admin" in entity.board
+check(CHECK-BOARD-MEMBER)
+check(CHECK-BOARD-ADMIN)
 create one entity.task with
     title,
     description?,
@@ -11,8 +10,8 @@ create one entity.task with
     due-date?,
     board
 then link entity.task to current entity.user via entity.task.reporter
-otherwise(CHECK-001) fail with "You are not a member of this board."
-otherwise(CHECK-002) fail with "You need to be an admin to create a task"
+otherwise(CHECK-BOARD-MEMBER) fail with "You are not a member of this board."
+otherwise(CHECK-BOARD-ADMIN) fail with "You need to be an admin to create a task"
 
 /*
 (FUNC-CREATE-TASK)

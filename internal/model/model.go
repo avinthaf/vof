@@ -22,6 +22,7 @@ type Model struct {
 	Lists      []*List      // added by AddScenarios
 	Pairings   []*Pairing   // added by AddScenarios
 	Warnings   []string     // risky but allowed, added by AddScenarios
+	Shared     []Shared     // checks that scenarios use by name
 	SignIn     *Entity      // the entity that authenticates, or nil
 }
 
@@ -142,7 +143,13 @@ func Build(files []*parser.File) (*Model, []string, error) {
 	if len(b.errs) > 0 {
 		return nil, b.warnings, errors.Join(b.errs...)
 	}
-	return b.model(), b.warnings, nil
+	shared, err := sharedChecks(files)
+	if err != nil {
+		return nil, b.warnings, err
+	}
+	out := b.model()
+	out.Shared = shared
+	return out, b.warnings, nil
 }
 
 func (b *builder) fail(at, format string, args ...any) {

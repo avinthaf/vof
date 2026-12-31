@@ -62,7 +62,6 @@ func TestScenarioErrors(t *testing.T) {
 		check + "create one entity.team":                               `needs an "otherwise`,
 		"create one entity.team\notherwise fail with \"no\"":           `has no "check"`,
 		check + "create one entity.team\notherwise fail with unquoted": "quotes",
-		named + "otherwise fail with \"no\"":                           "name every",
 		named + "otherwise(B) fail with \"no\"":                        `needs an "otherwise`,
 	} {
 		_, err := ParseScenario("x.scenario.vf", src)

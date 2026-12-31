@@ -10,7 +10,8 @@ type File struct {
 	Fields    []Field
 	Relations []Relation
 	Rules     []Rule
-	Log       *Log // nil when changes are not logged
+	Checks    []Check // shared checks, which scenarios use by name
+	Log       *Log    // nil when changes are not logged
 }
 
 // Log asks for a history of an entity. Each action is stated on its own line:
