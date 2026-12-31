@@ -19,9 +19,14 @@ type Answer struct {
 	Target string // what it is about, such as entity.task.title
 	Value  string // the new name, or the value to fill in
 	Line   int
+	Each   *Each  // set for "populate ... per ..."
+	Text   string // that statement as you wrote it
 }
 
 func (a Answer) String() string {
+	if a.Each != nil {
+		return a.Text
+	}
 	switch a.Verb {
 	case "rename":
 		return "rename " + a.Target + " to " + a.Value
@@ -40,20 +45,47 @@ var (
 	populateLine = regexp.MustCompile(`^populate (entity\.[a-z0-9.-]+)(?: with (?:\?|"([^"]*)"|([^" ?]+)))?$`)
 )
 
+// statement is one line of the file, with the lines that carry it on.
+type statement struct {
+	line        int
+	text, typed string // joined for reading, and as written
+}
+
+// statements joins indented lines, and "then" lines, to the one above.
+func readStatements(text string) []statement {
+	var out []statement
+	for i, line := range strings.Split(parser.Uncomment(text), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		carries := line[0] == ' ' || line[0] == '\t' || strings.HasPrefix(trimmed, "then ")
+		if carries && len(out) > 0 {
+			out[len(out)-1].text += " " + trimmed
+			out[len(out)-1].typed += "\n" + strings.TrimRight(line, " \t\r")
+			continue
+		}
+		out = append(out, statement{i + 1, trimmed, trimmed})
+	}
+	return out
+}
+
 // ParseChanges reads the changes file. Comments are skipped.
 func ParseChanges(text string) ([]Answer, error) {
 	var out []Answer
-	for i, line := range strings.Split(parser.Uncomment(text), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	for _, st := range readStatements(text) {
+		a := Answer{Line: st.line}
+		target, each, err := parseEach(st.text)
+		if err != nil {
+			return nil, fmt.Errorf("%s:%d: %w", ChangesFile, a.Line, err)
 		}
-		a := Answer{Line: i + 1}
-		if m := renameLine.FindStringSubmatch(line); m != nil {
+		if each != nil {
+			a.Verb, a.Target, a.Each, a.Text = "populate", target, each, st.typed
+		} else if m := renameLine.FindStringSubmatch(st.text); m != nil {
 			a.Verb, a.Target, a.Value = "rename", m[1], m[2]
-		} else if m := populateLine.FindStringSubmatch(line); m != nil {
+		} else if m := populateLine.FindStringSubmatch(st.text); m != nil {
 			a.Verb, a.Target, a.Value = "populate", m[1], m[2]+m[3]
-		} else if m := removeLine.FindStringSubmatch(line); m != nil {
+		} else if m := removeLine.FindStringSubmatch(st.text); m != nil {
 			a.Verb, a.Target = "remove", m[1]
 		} else {
 			return nil, fmt.Errorf("%s:%d: expected \"rename entity.<name>.<field> to <name>\", "+

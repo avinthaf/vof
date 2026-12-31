@@ -51,7 +51,7 @@ func Migration(old, new *Schema, answers []Answer) (string, []Risk, error) {
 	old = old.clone()
 	var up, down []string
 	allowed := map[string]bool{} // what may be removed
-	fills := map[string]string{} // by label
+	fills := map[string]string{} // the SQL that fills each label
 	// Renames come first, so later lines can use the new names.
 	for _, a := range answers {
 		if a.Verb != "rename" {
@@ -82,13 +82,26 @@ func Migration(old, new *Schema, answers []Answer) (string, []Risk, error) {
 			if !column.NotNull || oc >= 0 && old.Tables[ot].Columns[oc].NotNull {
 				return "", nil, fmt.Errorf("%s:%d: %s has not just become required", ChangesFile, a.Line, a.Target)
 			}
+			if a.Each != nil {
+				sql, err := fillEach(old, new, a)
+				if err != nil {
+					return "", nil, fmt.Errorf("%s:%d: %w", ChangesFile, a.Line, err)
+				}
+				fills[a.Target] = sql
+				continue
+			}
 			if a.Value == "" {
 				continue // still a question
 			}
 			if err := fill(column, a); err != nil {
 				return "", nil, err
 			}
-			fills[a.Target] = a.Value
+			table := new.Tables[t].Name
+			only := ""
+			if oc >= 0 {
+				only = " WHERE " + column.Name + " IS NULL"
+			}
+			fills[a.Target] = fmt.Sprintf("UPDATE %s SET %s = %s%s;\n", table, column.Name, quoteSQL(a.Value), only)
 		}
 	}
 	if risks := scan(old, new, allowed, fills); len(risks) > 0 {
@@ -180,12 +193,12 @@ func statements(from, to *Schema, fills map[string]string) string {
 		for _, c := range t.Columns {
 			was, ok := old.column(c.Name)
 			if !ok {
-				value, filled := fills[c.Label]
+				sql, filled := fills[c.Label]
 				added := c
 				added.NotNull = c.NotNull && !filled
 				fmt.Fprintf(&columns, "ALTER TABLE %s ADD COLUMN %s %s;\n", t.Name, c.Name, added.definition())
 				if filled {
-					fmt.Fprintf(&columns, "UPDATE %s SET %s = %s;\n", t.Name, c.Name, quoteSQL(value))
+					columns.WriteString(sql)
 					fmt.Fprintf(&columns, "ALTER TABLE %s ALTER COLUMN %s SET NOT NULL;\n", t.Name, c.Name)
 				}
 				if c.Late {
@@ -262,9 +275,7 @@ func alter(columns, keys *strings.Builder, table string, was, c Column, fills ma
 	switch {
 	case c.NotNull == was.NotNull:
 	case c.NotNull:
-		if value, filled := fills[c.Label]; filled {
-			fmt.Fprintf(columns, "UPDATE %s SET %s = %s WHERE %s IS NULL;\n", table, c.Name, quoteSQL(value), c.Name)
-		}
+		columns.WriteString(fills[c.Label])
 		change("SET NOT NULL")
 	default:
 		change("DROP NOT NULL")
@@ -366,6 +377,8 @@ func scan(old, new *Schema, allowed map[string]bool, fills map[string]string) []
 					if c.References != "" {
 						add(what, why, expand("Make it optional, with \"may have\".", "Give every existing row a value.",
 							"Require it again, with \"has\".")...)
+						risks[len(risks)-1].Instead = append(risks[len(risks)-1].Instead,
+							"Or make the records: populate "+c.Label+" with one entity.<name> per entity.<name>")
 					} else {
 						add(what, why, "Add to "+ChangesFile+": populate "+c.Label+" with <value>")
 						drafted(Answer{Verb: "populate", Target: c.Label}.String())

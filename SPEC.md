@@ -1118,9 +1118,33 @@ After writing the migration, `voc` copies your lines into it and deletes `change
 
 Going down restores a removed column, but not its data.
 
+#### Populating a link
+
+A new required link needs a record to point at. `voc` can make one per group:
+
+```
+populate entity.task.board with one entity.board per entity.team with
+    title = "General",
+    team = entity.task.team
+then link entity.board to every entity.user in entity.team with role "member"
+```
+
+Every team gets one board, even a team with no tasks.
+
+Each task moves to its own team's board. The old `team` link says which.
+
+| Line | Meaning |
+|---|---|
+| `title = "General"` | a value every new record gets |
+| `team = entity.team` | the record belongs to its group |
+| `then link ... to every ...` | pairs each record with everyone in its group |
+
+`entity.team` and `entity.task.team` mean the same here.
+
+Each required field of the new entity must be set. The migration runs in one transaction.
+
 #### No line yet
 
-- populating a link, such as a required `board`
 - renaming an entity
 - a type change, a tighter limit, or a removed enum value
 - a new `unique`, or a new rule, on data you already have

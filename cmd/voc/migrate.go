@@ -140,7 +140,7 @@ func migrate(out string, m *model.Model, module string, log io.Writer) error {
 	if len(answers) > 0 {
 		var record string
 		for _, a := range answers {
-			record += "-- " + a.String() + "\n"
+			record += "-- " + strings.ReplaceAll(a.String(), "\n", "\n-- ") + "\n"
 		}
 		sql = record + sql
 	}
