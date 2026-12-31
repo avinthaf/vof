@@ -22,6 +22,7 @@ type appData struct {
 	Lists     bool // some "get" file exists
 	Pairings  []*pairingData
 	Singles   []*singleData
+	Rosters   []*rosterData
 	Tx        bool // a scenario needs a transaction
 }
 
@@ -760,6 +761,9 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	for _, one := range m.Singles {
 		data.Singles = append(data.Singles, singleOf(m, module, one))
 	}
+	for _, one := range m.Rosters {
+		data.Rosters = append(data.Rosters, rosterOf(m, module, one))
+	}
 	for _, p := range m.Pairings {
 		data.Pairings = append(data.Pairings, pairData(m, module, p))
 		data.Tx = true
@@ -842,6 +846,13 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 			}
 		}
 	}
+	for _, one := range data.Rosters {
+		for _, layer := range []string{"domain", "dac", "dal", "service", "handler"} {
+			if err := render("internal/"+layer+"/"+one.File+".members_gen.go", "members-"+layer, one); err != nil {
+				return err
+			}
+		}
+	}
 	for path, name := range shared {
 		if err := render(path, name, data); err != nil {
 			return err
@@ -909,7 +920,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource + pairSource + singleSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource + pairSource + singleSource + rosterSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

@@ -239,3 +239,21 @@ func (m *Model) plain(text string) ([]Part, error) {
 	}
 	return parts, err
 }
+
+// blockName names one request of a file that holds several. A plain list
+// keeps the file's name, unless an earlier block has it.
+func (m *Model) blockName(s parser.Scenario, taken map[string]string) string {
+	g := s.Get
+	e := m.named(g.Entity)
+	switch {
+	case e == nil:
+		return s.Name
+	case g.ByID:
+		return "view-" + e.Name
+	case g.Role != "":
+		return "view-" + g.Owner + "-" + e.Plural
+	case taken[s.Name] == s.Path:
+		return "view-" + e.Plural
+	}
+	return s.Name
+}

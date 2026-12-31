@@ -1,0 +1,5 @@
+check(CHECK-BOARD-MEMBER)
+# with [fieldname] in instead of for tells compiler to look for a junction table where there are
+# board-users rows with column role
+get entity.users with role in entity.board
+otherwise fail with "You are not a member of this board."

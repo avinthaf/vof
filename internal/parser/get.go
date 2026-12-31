@@ -15,6 +15,7 @@ import (
 type Get struct {
 	Entity        string // as written, usually the plural
 	ByID          bool   // "get entity.b by id" reads one record
+	Role          string // "with <field> in": the records paired with a named one
 	Owner         string // the entity whose records are listed
 	Named         bool   // the caller names the owner, instead of "current"
 	Via           string // which link to use, or empty
@@ -133,10 +134,21 @@ func (p *sentence) get(g *Get) error {
 		g.ByID = true
 		return p.end()
 	}
-	if !p.accept("for") {
-		return p.fail(`expected "for current entity.<name>" or "for entity.<name>"`)
+	switch {
+	case p.accept("with"):
+		g.Role, g.Named = p.peek(), true
+		if !namePattern.MatchString(g.Role) {
+			return p.fail("expected a field name")
+		}
+		p.pos++
+		if err := p.expect("in"); err != nil {
+			return err
+		}
+	case p.accept("for"):
+		g.Named = !p.accept("current")
+	default:
+		return p.fail(`expected "for current entity.<name>", "for entity.<name>" or "with <field> in entity.<name>"`)
 	}
-	g.Named = !p.accept("current")
 	if g.Owner, err = p.entity(); err != nil {
 		return err
 	}

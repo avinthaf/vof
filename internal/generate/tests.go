@@ -496,6 +496,12 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 			return err
 		}
 	}
+	for _, one := range m.Rosters {
+		w.roster(one)
+		if err := done(one.Name); err != nil {
+			return err
+		}
+	}
 	for _, p := range m.Pairings {
 		w.pairing(p)
 		if err := done(p.Name); err != nil {

@@ -22,6 +22,7 @@ type Model struct {
 	Lists      []*List      // added by AddScenarios
 	Pairings   []*Pairing   // added by AddScenarios
 	Singles    []*Single    // added by AddScenarios
+	Rosters    []*Roster    // added by AddScenarios
 	Warnings   []string     // risky but allowed, added by AddScenarios
 	Shared     []Shared     // checks that scenarios use by name
 	SignIn     *Entity      // the entity that authenticates, or nil

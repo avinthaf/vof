@@ -170,20 +170,20 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		if s.Get != nil {
 			for _, block := range append([]*parser.Scenario{s}, s.Others...) {
 				one := *block
-				// A lone record in a file with more blocks is named for itself.
-				if one.Get.ByID && len(s.Others) > 0 {
-					if e := m.named(one.Get.Entity); e != nil {
-						one.Name = "view-" + e.Name
-					}
+				if len(s.Others) > 0 {
+					one.Name = m.blockName(one, names)
 				}
 				if first, ok := names[one.Name]; ok {
 					fail(one.Line, "the name %s is already used by %s", one.Name, first)
 					continue
 				}
 				names[one.Name] = one.Path
-				if one.Get.ByID {
+				switch {
+				case one.Get.ByID:
 					m.addSingle(&one, listed, fail)
-				} else {
+				case one.Get.Role != "":
+					m.addRoster(&one, listed, fail)
+				default:
 					m.addList(&one, listed, fail)
 				}
 			}

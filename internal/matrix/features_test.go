@@ -415,7 +415,8 @@ var extras = map[string]map[string]string{
 		"update-job.scenario.vf": "update entity.job with title, doer\n",
 		"view-clubs.scenario.vf": "(LIST)\ncheck each(CHECK-CLUB-MEMBER)\nget entity.clubs for current entity.org\notherwise skip it\n" +
 			"(ONE)\ncheck(CHECK-CLUB-MEMBER)\nget entity.club by id\notherwise fail with \"Members only.\"\n" +
-			"(JOB)\ncheck(CHECK-CLUB-MEMBER)\nget entity.job by id\notherwise fail with \"Members only.\"\n",
+			"(JOB)\ncheck(CHECK-CLUB-MEMBER)\nget entity.job by id\notherwise fail with \"Members only.\"\n" +
+			"(PEOPLE)\ncheck(CHECK-CLUB-MEMBER)\nget entity.users with role in entity.club\notherwise fail with \"Members only.\"\n",
 		"view-jobs.scenario.vf": "check current entity.user has role in entity.club\nget entity.jobs for entity.club\n" +
 			"limit to page-size with default 2 and at most 5\nstarting after cursor\notherwise fail with \"Members only.\"\n",
 	},

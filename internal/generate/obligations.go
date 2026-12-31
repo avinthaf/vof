@@ -371,6 +371,7 @@ func obligations(m *model.Model) *ledger {
 
 	l.pairings(m)
 	l.singles(m)
+	l.rosters(m)
 	l.unused(m, entity)
 	return l
 }
@@ -511,6 +512,30 @@ func (l *ledger) singles(m *model.Model) {
 			}
 			if c.From != nil && !hasNobody(c) {
 				l.need(key("other", i), where, "%s: passing for another %s is not enough", n, words(c.From.Target))
+			}
+		}
+	}
+}
+
+// rosters lists what each list of members promises.
+func (l *ledger) rosters(m *model.Model) {
+	for _, one := range m.Rosters {
+		n, here := one.Name, at(one.Path, one.Line)
+		key := func(parts ...any) string { return id(append([]any{"members", n}, parts...)...) }
+		l.need(key("works"), here, "%s lists the members with their %s", n, one.Field.Name)
+		l.need(key("others"), here, "%s leaves out everyone else", n)
+		l.need(key("order"), here, "%s lists the newest first", n)
+		l.need(key("most"), here, "%s refuses too large a page", n)
+		l.need(key("default"), here, "%s returns the usual page size", n)
+		l.need(key("signed-out"), here, "%s refuses a signed-out caller", n)
+		for i, c := range one.Checks {
+			where := at(one.Path, c.Line)
+			l.need(key("check", i), where, "%s: this check refuses with its message", n)
+			if _, ok := otherValue(c); ok {
+				l.need(key("wrong", i), where, "%s: the wrong %s is refused", n, c.Member.Field)
+			}
+			for j := range c.Or {
+				l.need(key("or", i, j+1), where, "%s: each side of \"or\" passes", n)
 			}
 		}
 	}

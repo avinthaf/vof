@@ -382,6 +382,26 @@ The checks run first. So a missing record also returns `403`, which hides what e
 
 With no check, a missing record returns `404`.
 
+#### Listing members
+
+```
+check(CHECK-BOARD-MEMBER)
+get entity.users with role in entity.board
+otherwise fail with "You are not a member of this board."
+```
+
+This lists the people paired with a board, each with their `role`.
+
+It builds `GET /boards/{id}/users`, matching the path that adds a member.
+
+```
+{"items": [{"id": 1, "name": "Ann", "email": "ann@example.com", "teamId": 1, "role": "admin"}]}
+```
+
+The newest records come first. `limit to page-size` works here; cursors don't yet.
+
+It can sit beside another list of the same entity, such as your team's users.
+
 #### Several requests in one file
 
 A `get` file may hold several blocks. Each starts with a `(NAME)` line.

@@ -1534,6 +1534,10 @@ func New(db *pgxpool.Pool) (routes http.Handler, run, drain func(context.Context
 	mux.HandleFunc("GET {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
 		service.New{{.Method}}Service(dal.New{{.Method}}Store(db)))))
 {{- end}}
+{{- range .Rosters}}
+	mux.HandleFunc("GET {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
+		service.New{{.Method}}Service(dal.New{{.Method}}Store(db)))))
+{{- end}}
 {{- range .Pairings}}
 	mux.HandleFunc("POST {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
 		service.New{{.Method}}Service(dal.New{{.Method}}Store(db), transactor))))
