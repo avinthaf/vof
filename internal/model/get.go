@@ -2,6 +2,7 @@ package model
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -16,8 +17,10 @@ const (
 
 // List is a scenario that returns the caller's records.
 type List struct {
-	Name string
-	Path string
+	Label   string   // the block's "(NAME)", or empty
+	Filters []*Check // "check each": only records that pass are listed
+	Name    string
+	Path    string
 	// Where each part was written. The last three may be 0.
 	Line, LimitLine, CursorLine, OrderLine int
 	Entity                                 *Entity
@@ -35,12 +38,11 @@ type List struct {
 
 func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(int, string, ...any)) {
 	g := s.Get
-	i := slices.IndexFunc(m.Entities, func(e *Entity) bool { return e.Plural == g.Entity || e.Name == g.Entity })
-	if i < 0 {
+	e := m.named(g.Entity)
+	if e == nil {
 		fail(g.Line, "unknown entity.%s: add its .entity.vf file", g.Entity)
 		return
 	}
-	e := m.Entities[i]
 	if first, ok := listed[e.Name]; ok {
 		fail(g.Line, "only one get scenario per entity yet, see %s", first)
 		return
@@ -55,8 +57,8 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 			fail(g.Line, "%v", err)
 			return
 		}
-		if len(s.Checks) > 0 {
-			fail(s.Checks[0].Line, `"check" needs a list the caller names, such as "for entity.%s"`, g.Owner)
+		if i := slices.IndexFunc(s.Checks, func(c parser.Check) bool { return !c.Each }); i >= 0 {
+			fail(s.Checks[i].Line, `"check" needs a list the caller names, such as "for entity.%s"`, g.Owner)
 			return
 		}
 	case m.SignIn == nil:
@@ -81,8 +83,17 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 
 	l := &List{Name: s.Name, Path: s.Path, Line: g.Line, LimitLine: g.LimitLine,
 		CursorLine: g.CursorLine, OrderLine: g.OrderLine, Entity: e, Owner: found[0], Through: through, Cursor: g.Cursor,
-		Descending: g.Descending, Default: g.Default, Max: cmp.Or(g.Max, largestPage), Named: g.Named}
+		Descending: g.Descending, Default: g.Default, Max: cmp.Or(g.Max, largestPage), Named: g.Named, Label: s.Label}
 	for _, check := range s.Checks {
+		if check.Each {
+			one, err := m.filter(e, check)
+			if err != nil {
+				fail(check.Line, "%v", err)
+				return
+			}
+			l.Filters = append(l.Filters, one)
+			continue
+		}
 		if check.Field == "" || check.Target != g.Owner {
 			fail(check.Line, "a list can only check \"current entity.%s has <field> in entity.%s\" yet", m.SignIn.Name, g.Owner)
 			return
@@ -100,7 +111,7 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 		one.Message = message
 		l.Checks = append(l.Checks, one)
 	}
-	if l.Named && len(l.Checks) == 0 {
+	if l.Named && len(l.Checks)+len(l.Filters) == 0 {
 		m.Warnings = append(m.Warnings, fmt.Sprintf("%s:%d: nothing is checked, so anyone can list the %s of any %s",
 			s.Path, g.Line, e.Plural, g.Owner))
 	}
@@ -132,4 +143,90 @@ func (l *List) order(path parser.Path) error {
 	}
 	l.OrderBy = &e.Fields[i]
 	return nil
+}
+
+// named finds an entity by its name or plural.
+func (m *Model) named(word string) *Entity {
+	i := slices.IndexFunc(m.Entities, func(e *Entity) bool { return e.Plural == word || e.Name == word })
+	if i < 0 {
+		return nil
+	}
+	return m.Entities[i]
+}
+
+// filter reads a "check each": which of the records the caller may see.
+func (m *Model) filter(e *Entity, check parser.Check) (*Check, error) {
+	out := &Check{Line: check.Line}
+	if check.Field == "" || check.Target != e.Name {
+		return nil, fmt.Errorf("\"check each\" can only ask \"current entity.%s has <field> in entity.%s\" yet",
+			m.SignIn.Name, e.Name)
+	}
+	if err := m.memberships(out, check); err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(out.Any(), func(one *Membership) bool { return !one.Nobody }) {
+		return nil, errors.New("\"check each\" must ask about the current entity")
+	}
+	return out, nil
+}
+
+// A Single reads one record by its ID.
+type Single struct {
+	Name, Path, Label string
+	Line              int
+	Entity            *Entity
+	Checks            []*Check
+}
+
+func (m *Model) addSingle(s *parser.Scenario, listed map[string]string, fail func(int, string, ...any)) {
+	g := s.Get
+	e := m.named(g.Entity)
+	switch {
+	case e == nil:
+		fail(g.Line, "unknown entity.%s: add its .entity.vf file", g.Entity)
+		return
+	case m.SignIn == nil:
+		fail(g.Line, `"get" needs an entity that authenticates`)
+		return
+	}
+	// The space keeps this apart from the list of the same entity.
+	if first, ok := listed[e.Name+" by id"]; ok {
+		fail(g.Line, "only one \"by id\" per entity, see %s", first)
+		return
+	}
+	listed[e.Name+" by id"] = s.Path
+
+	out := &Single{Name: s.Name, Path: s.Path, Label: s.Label, Line: g.Line, Entity: e}
+	for _, check := range s.Checks {
+		if check.Each || check.Field == "" || check.Target != e.Name {
+			fail(check.Line, "\"by id\" can only check \"current entity.%s has <field> in entity.%s\" yet", m.SignIn.Name, e.Name)
+			return
+		}
+		one := &Check{Line: check.Line}
+		if err := m.memberships(one, check); err != nil {
+			fail(check.Line, "%v", err)
+			return
+		}
+		message, err := m.plain(check.Message)
+		if err != nil {
+			fail(check.Line, "%v", err)
+			return
+		}
+		one.Message = message
+		out.Checks = append(out.Checks, one)
+	}
+	if len(out.Checks) == 0 {
+		m.Warnings = append(m.Warnings, fmt.Sprintf("%s:%d: nothing is checked, so anyone signed in can read any %s",
+			s.Path, g.Line, e.Name))
+	}
+	m.Singles = append(m.Singles, out)
+}
+
+// plain reads a message that cannot fill anything in.
+func (m *Model) plain(text string) ([]Part, error) {
+	parts, err := m.message(text)
+	if err == nil && slices.ContainsFunc(parts, func(p Part) bool { return p.Field != "" }) {
+		err = errors.New("this message cannot fill in {...} yet")
+	}
+	return parts, err
 }

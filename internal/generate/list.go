@@ -20,6 +20,8 @@ type list struct {
 	Named               string // the caller's key for the owner, such as boardId
 	Checks              []check
 	Cursor, Dates, Time bool
+	Filtered            bool   // "check each" needs to know who is asking
+	Label               string // the block's "(NAME)"
 }
 
 // lists adds the query behind each "get" file.
@@ -30,7 +32,7 @@ func lists(m *model.Model, byName map[string]*model.Entity, get func(*model.Enti
 	for _, l := range m.Lists {
 		e := l.Entity
 		out := &list{Method: exported(l.Name), Path: "/" + e.Plural, Current: "current" + exported(m.SignIn.Name+"-id"),
-			Default: l.Default, Max: l.Max, Cursor: l.Cursor}
+			Default: l.Default, Max: l.Max, Cursor: l.Cursor, Label: l.Label, Filtered: len(l.Filters) > 0}
 		if l.Named {
 			out.Named = lower(l.Owner.Name + "-id")
 			for _, ch := range l.Checks {
@@ -71,13 +73,43 @@ func lists(m *model.Model, byName map[string]*model.Entity, get func(*model.Enti
 		}
 		selected := fmt.Sprintf("SELECT %s, %s::text AS sort_value FROM %s WHERE %s = $1",
 			strings.Join(columns, ", "), key, ident(e.Plural), owner)
+		// The database filters, so a page is never left short.
+		next := 3
+		if out.Filtered {
+			for _, f := range l.Filters {
+				selected += " AND " + passes(m, f, ident(e.Plural), "$3")
+			}
+			next = 4
+		}
 		sorted := fmt.Sprintf(" ORDER BY %s %s, id %s LIMIT $2", key, direction, direction)
 		if key == "id" {
 			sorted = fmt.Sprintf(" ORDER BY id %s LIMIT $2", direction)
 		}
 		out.First = selected + sorted
-		out.After = fmt.Sprintf("%s AND (%s, id) %s (($3::text)::%s, $4)%s", selected, key, past, kind, sorted)
+		out.After = fmt.Sprintf("%s AND (%s, id) %s (($%d::text)::%s, $%d)%s", selected, key, past, next, kind, next+1, sorted)
 
 		get(e).List = out
 	}
+}
+
+// passes is the SQL for one "check each", asked of every row.
+func passes(m *model.Model, c *model.Check, table, viewer string) string {
+	var any []string
+	for _, one := range c.Any() {
+		pairs, _, _ := pairTable(m, one.Pair)
+		column := "p." + ident(one.Field)
+		where := fmt.Sprintf("p.%s_id = %s.id AND %s IS NOT NULL", snake(one.Group), table, column)
+		if one.Value != "" {
+			where += fmt.Sprintf(" AND %s::text = '%s'", column, strings.ReplaceAll(one.Value, "'", "''"))
+		}
+		not := ""
+		if one.Nobody {
+			not = "NOT "
+		} else {
+			where += fmt.Sprintf(" AND p.%s_id = %s", snake(one.Other()), viewer)
+		}
+		// "Nobody has it" passes a record when no such pair exists.
+		any = append(any, fmt.Sprintf("%sEXISTS (SELECT 1 FROM %s p WHERE %s)", not, pairs, where))
+	}
+	return "(" + strings.Join(any, " OR ") + ")"
 }

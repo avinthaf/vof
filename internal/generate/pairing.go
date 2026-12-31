@@ -85,23 +85,9 @@ func pairData(m *model.Model, module string, p *model.Pairing) *pairingData {
 		switch {
 		case c.Caller != nil:
 			s.Kind = "domain.Forbidden"
-			for j, one := range c.Caller.Any() {
-				pairs, _, _ := pairTable(m, one.Pair)
-				column := ident(one.Field)
-				q := question{Name: fmt.Sprintf("Caller%d_%d", i+1, j+1), Params: "group, caller int64, value string",
-					Args: "group, caller, value"}
-				where := fmt.Sprintf("%s_id = $1 AND %s_id = $2 AND %s IS NOT NULL AND ($3 = '' OR %s::text = $3)",
-					snake(one.Group), snake(one.Other()), column, column)
-				call := fmt.Sprintf("s.store.%s(ctx, in.ID, in.Caller, %q)", q.Name, one.Value)
-				if one.Nobody {
-					q.Params, q.Args = "group int64, value string", "group, value"
-					where = fmt.Sprintf("%s_id = $1 AND %s IS NOT NULL AND ($2 = '' OR %s::text = $2)", snake(one.Group), column, column)
-					call = fmt.Sprintf("s.store.%s(ctx, in.ID, %q)", q.Name, one.Value)
-				}
-				q.Query = fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %s WHERE %s)", pairs, where)
-				d.Questions = append(d.Questions, q)
-				s.Options = append(s.Options, ask{call, one.Nobody})
-			}
+			var asked []question
+			asked, s.Options = callerQuestions(m, c.Caller, i+1, "in.ID", "in.Caller")
+			d.Questions = append(d.Questions, asked...)
 		case c.Mine != nil:
 			q := question{Name: name("Matches"), Params: "group, member int64", Args: "group, member",
 				Query: fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %s m JOIN %s g ON g.%s_id = m.%s_id WHERE g.id = $1 AND m.id = $2)",
@@ -135,6 +121,28 @@ func pairData(m *model.Model, module string, p *model.Pairing) *pairingData {
 		d.Steps = append(d.Steps, step{Exists: true})
 	}
 	return d
+}
+
+// callerQuestions are the queries behind one membership check.
+func callerQuestions(m *model.Model, c *model.Check, n int, id, caller string) (questions []question, asks []ask) {
+	for j, one := range c.Any() {
+		pairs, _, _ := pairTable(m, one.Pair)
+		column := ident(one.Field)
+		q := question{Name: fmt.Sprintf("Caller%d_%d", n, j+1), Params: "group, caller int64, value string",
+			Args: "group, caller, value"}
+		where := fmt.Sprintf("%s_id = $1 AND %s_id = $2 AND %s IS NOT NULL AND ($3 = '' OR %s::text = $3)",
+			snake(one.Group), snake(one.Other()), column, column)
+		call := fmt.Sprintf("s.store.%s(ctx, %s, %s, %q)", q.Name, id, caller, one.Value)
+		if one.Nobody {
+			q.Params, q.Args = "group int64, value string", "group, value"
+			where = fmt.Sprintf("%s_id = $1 AND %s IS NOT NULL AND ($2 = '' OR %s::text = $2)", snake(one.Group), column, column)
+			call = fmt.Sprintf("s.store.%s(ctx, %s, %q)", q.Name, id, one.Value)
+		}
+		q.Query = fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %s WHERE %s)", pairs, where)
+		questions = append(questions, q)
+		asks = append(asks, ask{call, one.Nobody})
+	}
+	return questions, asks
 }
 
 var pairSource = replaceTildes(`

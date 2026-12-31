@@ -1,6 +1,10 @@
 package parser
 
-import "strconv"
+import (
+	"fmt"
+	"slices"
+	"strconv"
+)
 
 // Get is a scenario that lists records.
 //
@@ -10,6 +14,7 @@ import "strconv"
 //	order by entity.b.<field> descending
 type Get struct {
 	Entity        string // as written, usually the plural
+	ByID          bool   // "get entity.b by id" reads one record
 	Owner         string // the entity whose records are listed
 	Named         bool   // the caller names the owner, instead of "current"
 	Via           string // which link to use, or empty
@@ -22,8 +27,52 @@ type Get struct {
 	LimitLine, CursorLine, OrderLine int
 }
 
-// parseGet reads a whole "get" file. It holds one sentence with optional clauses.
+// parseGet reads a whole "get" file. A "(NAME)" line starts another request.
 func parseGet(path, name string, all [][]token) (*Scenario, error) {
+	var blocks []*Scenario
+	var labels []string
+	start := 0
+	label := ""
+	finish := func(end int) error {
+		if start == end {
+			if label != "" {
+				return fmt.Errorf("%s: nothing follows the name %s", path, label)
+			}
+			return nil
+		}
+		s, err := getBlock(path, name, all[start:end])
+		if err != nil {
+			return err
+		}
+		s.Label = label
+		blocks = append(blocks, s)
+		return nil
+	}
+	for i, t := range all {
+		if len(t) != 1 {
+			continue
+		}
+		m := labelPattern.FindStringSubmatch(t[0].text)
+		if m == nil {
+			continue
+		}
+		if err := finish(i); err != nil {
+			return nil, err
+		}
+		if slices.Contains(labels, m[1]) {
+			return nil, fmt.Errorf("%s:%d: two blocks share the name %s", path, t[0].line, m[1])
+		}
+		labels, label, start = append(labels, m[1]), m[1], i+1
+	}
+	if err := finish(len(all)); err != nil {
+		return nil, err
+	}
+	blocks[0].Others = blocks[1:]
+	return blocks[0], nil
+}
+
+// getBlock reads one "get" sentence, its checks and their "otherwise" lines.
+func getBlock(path, name string, all [][]token) (*Scenario, error) {
 	// "check" lines come before "get", and "otherwise" lines last.
 	s := &Scenario{Path: path, Name: name}
 	var fails []failLine
@@ -60,6 +109,9 @@ func parseGet(path, name string, all [][]token) (*Scenario, error) {
 	if err := pair(path, s.Checks, fails); err != nil {
 		return nil, err
 	}
+	if len(tokens) == 0 {
+		return nil, fmt.Errorf("%s:%d: a \"check\" needs a \"get\" line", path, all[0][0].line)
+	}
 	p := &sentence{path: path, tokens: tokens}
 	g := &Get{Line: tokens[0].line}
 	if err := p.get(g); err != nil {
@@ -76,6 +128,10 @@ func (p *sentence) get(g *Get) error {
 	var err error
 	if g.Entity, err = p.entity(); err != nil {
 		return err
+	}
+	if p.accept("by", "id") {
+		g.ByID = true
+		return p.end()
 	}
 	if !p.accept("for") {
 		return p.fail(`expected "for current entity.<name>" or "for entity.<name>"`)

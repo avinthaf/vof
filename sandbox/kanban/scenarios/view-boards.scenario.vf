@@ -1,1 +1,14 @@
+(SCENARIO-001)
+check each(CHECK-BOARD-MEMBER)
 get entity.boards for current entity.team
+otherwise skip it
+# If none exists, return an empty list
+# check each means run check against entity.board belonging to entity.team
+# skip it, skips the current entity.board if the check fails.
+# skip all would skip the entire thing if the check fails for any entity.board
+# the compiler is smart enough to realize that it needs to do this with one query, not fetch all and then iterate
+
+(SCENARIO-002)
+check(CHECK-BOARD-MEMBER)
+get entity.board by id
+otherwise fail with "You are not a member of this board."

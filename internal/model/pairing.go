@@ -137,7 +137,7 @@ func (m *Model) pairCheck(p *Pairing, check parser.Check) (*PairCheck, error) {
 			return nil, err
 		}
 		var err error
-		c.Message, err = m.message(message)
+		c.Message, err = m.plain(message)
 		out.Caller, out.Message = c, c.Message
 		return out, err
 	case check.Subject != p.Member.Name:

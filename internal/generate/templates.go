@@ -65,7 +65,7 @@ type {{.Name}}Store interface {
 	Log(ctx context.Context, entry domain.LogEntry) error
 {{- end}}
 {{- with .List}}
-	{{.Method}}(ctx context.Context, owner int64, after *domain.Position, limit int) ([]domain.{{$.Name}}, *domain.Position, error)
+	{{.Method}}(ctx context.Context, owner int64, after *domain.Position, limit int{{if .Filtered}}, viewer int64{{end}}) ([]domain.{{$.Name}}, *domain.Position, error)
 {{- end}}
 {{- with .Update}}
 	Find(ctx context.Context, id int64) (domain.{{$.Name}}, bool, error)
@@ -1530,6 +1530,10 @@ func New(db *pgxpool.Pool) (routes http.Handler, run, drain func(context.Context
 {{- end}}
 {{- end}}
 
+{{- range .Singles}}
+	mux.HandleFunc("GET {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
+		service.New{{.Method}}Service(dal.New{{.Method}}Store(db)))))
+{{- end}}
 {{- range .Pairings}}
 	mux.HandleFunc("POST {{.Path}}", handler.RequireSignIn(signIn, handler.{{.Method}}(
 		service.New{{.Method}}Service(dal.New{{.Method}}Store(db), transactor))))

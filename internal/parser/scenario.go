@@ -70,6 +70,8 @@ type Check struct {
 	TargetLink string // "belongs to entity.board.team" compares with this link
 	Param      bool   // the value is new-<field>, which the caller sends
 	Use        bool   // "check(NAME)" alone: the shared check of that name
+	Each       bool   // "check each" filters a list
+	Skip       bool   // its "otherwise skip it"
 	Message    string // from the matching "otherwise"
 	Line       int
 }
@@ -112,6 +114,7 @@ type End struct {
 type failLine struct {
 	name, message string
 	line          int
+	skip          bool // "otherwise skip it"
 }
 
 // ParseScenario reads one scenario file. It reports the first problem.
@@ -238,7 +241,13 @@ func pair(path string, checks []Check, fails []failLine) error {
 			}
 			j, used[next] = next, true
 		}
-		c.Message = fails[j].message
+		c.Message, c.Skip = fails[j].message, fails[j].skip
+		switch {
+		case c.Each && !c.Skip:
+			return at(fails[j].line, `"check each" goes with "otherwise skip it"`)
+		case c.Skip && !c.Each:
+			return at(fails[j].line, `"skip it" goes with "check each"`)
+		}
 	}
 	if i := slices.Index(used, false); i >= 0 {
 		return at(fails[i].line, `this "otherwise" has no "check"`)
@@ -299,15 +308,27 @@ func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 }
 
 func (p *sentence) check(s *Scenario, name string, line int) error {
+	// "each" may carry the name: check each(CHECK-X)
+	each := false
+	if word, rest, _ := strings.Cut(p.peek(), "("); word == "each" {
+		each = true
+		p.pos++
+		if rest != "" {
+			name = strings.TrimSuffix(rest, ")")
+		} else if next := p.peek(); len(next) > 2 && next[0] == '(' && next[len(next)-1] == ')' {
+			name = next[1 : len(next)-1]
+			p.pos++
+		}
+	}
 	if name != "" && p.pos == len(p.tokens) {
-		s.Checks = append(s.Checks, Check{Name: name, Line: line, Use: true})
+		s.Checks = append(s.Checks, Check{Name: name, Line: line, Use: true, Each: each})
 		return nil
 	}
 	c, err := p.conditions(line)
 	if err != nil {
 		return err
 	}
-	c.Name = name
+	c.Name, c.Each = name, each
 	s.Checks = append(s.Checks, c)
 	return p.end()
 }
@@ -593,6 +614,10 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 }
 
 func (p *sentence) otherwise(fails *[]failLine, name string, line int) error {
+	if p.accept("skip", "it") {
+		*fails = append(*fails, failLine{name: name, line: line, skip: true})
+		return p.end()
+	}
 	for _, word := range []string{"fail", "with"} {
 		if err := p.expect(word); err != nil {
 			return err
@@ -602,6 +627,6 @@ func (p *sentence) otherwise(fails *[]failLine, name string, line int) error {
 	if !ok {
 		return p.fail(`expected a message in "quotes"`)
 	}
-	*fails = append(*fails, failLine{name, message, line})
+	*fails = append(*fails, failLine{name: name, message: message, line: line})
 	return p.end()
 }

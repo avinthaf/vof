@@ -325,6 +325,16 @@ func obligations(m *model.Model) *ledger {
 			}
 			return at(list.Path, line)
 		}
+		for i, f := range list.Filters {
+			where := at(list.Path, f.Line)
+			l.need(id("list", n, "each", i), where, "%s leaves out what fails this check", n)
+			if _, ok := otherValue(f); ok {
+				l.need(id("list", n, "each-wrong", i), where, "%s leaves out the wrong %s", n, f.Member.Field)
+			}
+			for j := range f.Or {
+				l.need(id("list", n, "each-or", i, j+1), where, "%s: each side of \"or\" lists it", n)
+			}
+		}
 		l.need(id("list", n, "mine"), here, "%s lists only the caller's records", n)
 		l.need(id("list", n, "signed-out"), here, "%s refuses a signed-out caller", n)
 		order := "newest first"
@@ -360,6 +370,7 @@ func obligations(m *model.Model) *ledger {
 	}
 
 	l.pairings(m)
+	l.singles(m)
 	l.unused(m, entity)
 	return l
 }
@@ -476,6 +487,27 @@ func (l *ledger) pairings(m *model.Model) {
 				for j := range c.Or {
 					l.need(key("or", i, j+1), where, "%s: each side of \"or\" passes", n)
 				}
+			}
+		}
+	}
+}
+
+// singles lists what each "by id" request promises.
+func (l *ledger) singles(m *model.Model) {
+	for _, one := range m.Singles {
+		n, here := one.Name, at(one.Path, one.Line)
+		key := func(parts ...any) string { return id(append([]any{"one", n}, parts...)...) }
+		l.need(key("works"), here, "%s returns the record", n)
+		l.need(key("missing"), here, "%s refuses a record that does not exist", n)
+		l.need(key("signed-out"), here, "%s refuses a signed-out caller", n)
+		for i, c := range one.Checks {
+			where := at(one.Path, c.Line)
+			l.need(key("check", i), where, "%s: this check refuses with its message", n)
+			if _, ok := otherValue(c); ok {
+				l.need(key("wrong", i), where, "%s: the wrong %s is refused", n, c.Member.Field)
+			}
+			for j := range c.Or {
+				l.need(key("or", i, j+1), where, "%s: each side of \"or\" passes", n)
 			}
 		}
 	}

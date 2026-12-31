@@ -34,9 +34,9 @@ import (
 )
 {{with .List}}
 // {{.Method}} returns one page, and where the next one starts.
-func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, owner int64, after *domain.Position, limit int) ([]domain.{{$.Name}}, *domain.Position, error) {
+func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, owner int64, after *domain.Position, limit int{{if .Filtered}}, viewer int64{{end}}) ([]domain.{{$.Name}}, *domain.Position, error) {
 	// One extra row shows whether there is another page.
-	query, args := ~{{.First}}~, []any{owner, limit + 1}
+	query, args := ~{{.First}}~, []any{owner, limit + 1{{if .Filtered}}, viewer{{end}}}
 	if after != nil {
 		query, args = ~{{.After}}~, append(args, after.Value, after.ID)
 	}
@@ -119,15 +119,15 @@ func (s *{{$.Name}}Service) {{.Method}}(ctx context.Context, after *domain.Posit
 	}
 {{- end}}
 {{- if .Named}}
-	return s.store.{{.Method}}(ctx, owner, after, limit)
+	return s.store.{{.Method}}(ctx, owner, after, limit{{if .Filtered}}, {{.Current}}{{end}})
 {{- else if .Through}}
 	mine, err := s.{{.Dep}}.{{.Through}}(ctx, {{.Current}})
 	if err != nil || mine == nil {
 		return nil, nil, err
 	}
-	return s.store.{{.Method}}(ctx, *mine, after, limit)
+	return s.store.{{.Method}}(ctx, *mine, after, limit{{if .Filtered}}, {{.Current}}{{end}})
 {{- else}}
-	return s.store.{{.Method}}(ctx, {{.Current}}, after, limit)
+	return s.store.{{.Method}}(ctx, {{.Current}}, after, limit{{if .Filtered}}, {{.Current}}{{end}})
 {{- end}}
 }
 {{end}}{{end}}
@@ -152,6 +152,9 @@ import (
 {{with .List}}
 {{template "response-type" .}}
 // {{.Method}} handles GET {{.Path}}.
+{{- if .Label}}
+// ({{.Label}})
+{{- end}}
 func {{.Method}}(s *service.{{$.Name}}Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit := {{.Default}}

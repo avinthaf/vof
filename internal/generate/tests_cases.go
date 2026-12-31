@@ -1022,6 +1022,9 @@ func (w *writer) list(l *model.List) {
 			r := s.new(e.Name)
 			r.links[l.Owner.Name] = owner
 			s.keep(r)
+			for _, f := range l.Filters {
+				s.meetAs(f, r, true)
+			}
 			records = append(records, r)
 		}
 		return s, records
@@ -1053,10 +1056,17 @@ func (w *writer) list(l *model.List) {
 	if stranger.links[l.Owner.Name] = s.new(l.Owner.Target); l.Owner.Target == w.m.SignIn.Name {
 		s.keep(stranger)
 	}
+	// Passing the filters must not make another owner's record show.
+	for _, f := range l.Filters {
+		s.meetAs(f, stranger, true)
+		s.keep(stranger)
+	}
 	s.add("got := a.call(me, \"GET\", %s, nil).expect(200).ids()", to(s, holding(l, 2+self)))
 	s.add("if len(got) != %d || !slices.Contains(got, %s) || !slices.Contains(got, %s) || slices.Contains(got, %s) {\n\t\tt.Errorf(\"listed %%v\", got)\n\t}",
 		2+self, s.ref(records[0]), s.ref(records[1]), s.ref(stranger))
 	w.test(s, name+"_OnlyMine", "The list holds the caller's records and no others.", true, key("mine"))
+
+	w.filtered(l, name, with, mine, to)
 
 	if l.Named {
 		for i, check := range l.Checks {
@@ -1226,4 +1236,105 @@ func (w *writer) session() {
 	s.add("a.call(me, \"POST\", \"/logout\", nil).expect(204)")
 	s.add("a.call(me, %q, %q, nil).expect(401)", method, path)
 	w.test(s, "SignIn_SignOut", "After signing out, the session is gone.", true, "signin/sign-out")
+}
+
+// filtered tests each "check each": what it lets through and what it hides.
+func (w *writer) filtered(l *model.List, name string, key func(...any) string,
+	mine func(int) (*scene, []*obj), to func(*scene, string) string) {
+	for i, f := range l.Filters {
+		for j := range f.Or {
+			s, _ := mine(0)
+			s.choose[f] = j + 1
+			r := s.new(l.Entity.Name)
+			r.links[l.Owner.Name] = s.me.links[l.Through.Name]
+			s.keep(r)
+			for _, each := range l.Filters {
+				s.meetAs(each, r, true)
+			}
+			s.add("if got := a.call(me, \"GET\", %s, nil).expect(200).ids(); !slices.Contains(got, %s) {\n\t\tt.Errorf(\"listed %%v\", got)\n\t}",
+				to(s, ""), s.ref(r))
+			w.test(s, name+"_"+optionName(f.Any()[j+1]), "This way of passing lists it too.", true, key("each-or", i, j+1))
+		}
+
+		hide := func(test, comment, wrong string, proof string) {
+			s, records := mine(1)
+			hidden := s.new(l.Entity.Name)
+			hidden.links[l.Owner.Name] = records[0].links[l.Owner.Name]
+			s.keep(hidden)
+			for _, each := range l.Filters {
+				s.meetAs(each, hidden, each != f)
+			}
+			if wrong != "" {
+				for _, one := range f.Any() {
+					if !one.Nobody {
+						s.pair(one, hidden, s.me).values[ident(one.Field)] = wrong
+						break
+					}
+				}
+			}
+			s.add("got := a.call(me, \"GET\", %s, nil).expect(200).ids()", to(s, ""))
+			s.add("if !slices.Contains(got, %s) || slices.Contains(got, %s) {\n\t\tt.Errorf(\"listed %%v\", got)\n\t}",
+				s.ref(records[0]), s.ref(hidden))
+			w.test(s, name+"_"+test, comment, true, proof)
+		}
+		hide("Skips"+exported(l.Entity.Name), "One that fails the check is left out.", "", key("each", i))
+		if wrong, ok := otherValue(f); ok {
+			hide("SkipsWrong"+exported(f.Member.Field), "The wrong value is left out too.", wrong, key("each-wrong", i))
+		}
+	}
+}
+
+// single tests "get ... by id".
+func (w *writer) single(one *model.Single) {
+	e, n, name := one.Entity, one.Name, exported(one.Name)
+	key := func(parts ...any) string { return id(append([]any{"one", n}, parts...)...) }
+	path := "/" + e.Plural + "/%d"
+	// reach sets up the checks before "stop" to pass, and a record.
+	reach := func(stop int, choose map[*model.Check]int) (*scene, *obj) {
+		s := w.scene()
+		r := s.new(e.Name)
+		s.keep(r)
+		for check, side := range choose {
+			s.choose[check] = side
+		}
+		for _, check := range one.Checks[:stop] {
+			s.meetAs(check, r, true)
+		}
+		return s, r
+	}
+	get := func(s *scene, who string, r *obj) string {
+		return fmt.Sprintf("a.call(%s, \"GET\", fmt.Sprintf(%q, %s), nil)", who, path, s.ref(r))
+	}
+	works := func(test, comment, proof string, choose map[*model.Check]int) {
+		s, r := reach(len(one.Checks), choose)
+		s.add("got := %s.expect(200)", get(s, "me", r))
+		s.add("if fmt.Sprintf(\"%%.0f\", got.body[\"id\"]) != fmt.Sprint(%s) {\n\t\tt.Errorf(\"got %%v\", got.body)\n\t}", s.ref(r))
+		w.test(s, name+"_"+test, comment, true, proof)
+	}
+	works("Works", "The record comes back.", key("works"), nil)
+	for i, check := range one.Checks {
+		for j := range check.Or {
+			works(optionName(check.Any()[j+1]), "This way of passing works too.", key("or", i, j+1),
+				map[*model.Check]int{check: j + 1})
+		}
+		w.outsiders(check, name, key, i, func() (*scene, *obj, string, bool) {
+			s, r := reach(i, nil)
+			return s, r, get(s, "me", r), true
+		})
+	}
+
+	// A check about the caller fails first, so a missing record stays hidden.
+	status := 404
+	for _, check := range one.Checks {
+		if !slices.ContainsFunc(check.Any(), func(m *model.Membership) bool { return m.Nobody }) {
+			status = 403
+		}
+	}
+	s, _ := reach(0, nil)
+	s.add("a.call(me, \"GET\", %q, nil).expect(%d)", "/"+e.Plural+"/999999", status)
+	w.test(s, name+"_Missing", "There is no such record.", true, key("missing"))
+
+	s, r := reach(len(one.Checks), nil)
+	s.add("%s.expect(401)", get(s, "nil", r))
+	w.test(s, name+"_SignedOut", "Signed out is refused.", false, key("signed-out"))
 }

@@ -341,6 +341,45 @@ Its `otherwise` pairs like any other: by name, or else in order.
 
 A shared check that nothing uses gets a warning.
 
+#### Filtering a list
+
+`check each` asks the check of every record. `skip it` leaves out those that fail.
+
+```
+check each(CHECK-BOARD-MEMBER)
+get entity.boards for current entity.team
+otherwise skip it
+```
+
+This lists only the boards you're on. If none pass, the list is empty.
+
+The database filters in the same query. So pages are never left short.
+
+It can only ask about the listed entity yet. There is no `skip all`.
+
+#### Reading one record
+
+```
+(SCENARIO-002)
+check(CHECK-BOARD-MEMBER)
+get entity.board by id
+otherwise fail with "You are not a member of this board."
+```
+
+This builds `GET /boards/{id}`. A refusal returns `403`.
+
+The checks run first. So a missing record also returns `403`, which hides what exists.
+
+With no check, a missing record returns `404`.
+
+#### Several requests in one file
+
+A `get` file may hold several blocks. Each starts with a `(NAME)` line.
+
+Each block is a separate request. In an `update` file, blocks are permissions for one request.
+
+The name only marks the block, and appears as a comment in the handler.
+
 #### Adding someone else
 
 A scenario with only a `link` line adds a pair the caller names.

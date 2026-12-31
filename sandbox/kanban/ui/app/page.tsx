@@ -1,11 +1,10 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { redirect } from 'next/navigation';
 import { ActionForm } from '@/components/ActionForm';
 import { Board } from '@/components/Board';
 import { BoardTools, NewBoardForm } from '@/components/BoardForms';
 import { input } from '@/components/ui';
-import { call, load, type BoardInfo, type Page, type Task, type User } from '@/lib/api';
+import { load, type BoardInfo, type Page, type Task, type User } from '@/lib/api';
 import { createTeam } from './actions';
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ board?: string }> }) {
@@ -30,7 +29,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ b
   if (boards.length === 0) {
     return (
       <div className="mx-auto max-w-sm">
-        <h1 className="mb-3 text-lg font-semibold">Create your first board</h1>
+        <h1 className="mb-3 text-lg font-semibold">You’re not on any boards yet</h1>
+        <p className="mb-3 text-sm text-slate-500">Create one, or ask a board admin to add you.</p>
         <NewBoardForm />
       </div>
     );
@@ -38,10 +38,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ b
 
   const wanted = Number((await searchParams).board);
   const board = boards.find((b) => b.id === wanted) ?? boards[0];
-  // You can see every board of your team, but only open the ones you're on.
-  const reply = await call('GET', `/tasks?boardId=${board.id}&pageSize=100`);
-  if (reply.status === 401) redirect('/login');
-  if (!reply.ok && reply.status !== 403) throw new Error(reply.error);
+  // The list holds only boards you're on, so their tasks open.
+  const tasks = await load<Page<Task>>(`/tasks?boardId=${board.id}&pageSize=100`);
 
   const email = (await cookies()).get('email')?.value;
   const me = users.items.find((u) => u.email.toLowerCase() === email)?.id;
@@ -63,11 +61,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ b
         <BoardTools key={board.id} boardId={board.id} users={users.items} />
       </div>
       {board.description && <p className="mb-3 text-sm text-slate-500">{board.description}</p>}
-      {reply.ok ? (
-        <Board key={board.id} boardId={board.id} tasks={(reply.data as Page<Task>).items} users={users.items} me={me} />
-      ) : (
-        <p className="rounded-lg bg-slate-200/60 p-4 text-sm">{reply.error} Ask a board admin to add you.</p>
-      )}
+      <Board key={board.id} boardId={board.id} tasks={tasks.items} users={users.items} me={me} />
     </>
   );
 }

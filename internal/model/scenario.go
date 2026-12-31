@@ -166,12 +166,29 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 			continue
 		}
 		if s.Get != nil {
-			if first, ok := names[s.Name]; ok {
-				fail(s.Line, "the scenario name is already used by %s", first)
-				continue
+			for _, block := range append([]*parser.Scenario{s}, s.Others...) {
+				one := *block
+				// A lone record in a file with more blocks is named for itself.
+				if one.Get.ByID && len(s.Others) > 0 {
+					if e := m.named(one.Get.Entity); e != nil {
+						one.Name = "view-" + e.Name
+					}
+				}
+				if first, ok := names[one.Name]; ok {
+					fail(one.Line, "the name %s is already used by %s", one.Name, first)
+					continue
+				}
+				names[one.Name] = one.Path
+				if one.Get.ByID {
+					m.addSingle(&one, listed, fail)
+				} else {
+					m.addList(&one, listed, fail)
+				}
 			}
-			names[s.Name] = s.Path
-			m.addList(s, listed, fail)
+			continue
+		}
+		if slices.ContainsFunc(s.Checks, func(c parser.Check) bool { return c.Each }) {
+			fail(s.Line, "\"check each\" only filters a list")
 			continue
 		}
 

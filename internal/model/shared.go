@@ -56,6 +56,7 @@ func (m *Model) useShared(scenarios []*parser.Scenario) ([]*parser.Scenario, []e
 				used[c.Name] = true
 				one := m.Shared[found].Check
 				one.Line, one.Message = c.Line, c.Message
+				one.Each, one.Skip = c.Each, c.Skip
 				one.Or = slices.Clone(one.Or)
 				for j := range one.Or {
 					one.Or[j].Line = c.Line
