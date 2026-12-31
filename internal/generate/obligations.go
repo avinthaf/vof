@@ -509,6 +509,9 @@ func (l *ledger) singles(m *model.Model) {
 			for j := range c.Or {
 				l.need(key("or", i, j+1), where, "%s: each side of \"or\" passes", n)
 			}
+			if c.From != nil && !hasNobody(c) {
+				l.need(key("other", i), where, "%s: passing for another %s is not enough", n, words(c.From.Target))
+			}
 		}
 	}
 }

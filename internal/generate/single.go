@@ -18,6 +18,9 @@ type singleData struct {
 	Dates                             bool
 	Questions                         []question
 	Steps                             []step
+	// Early reads the record first, because a check follows its link.
+	Early  bool
+	Hidden string // the message for a record that isn't there
 }
 
 func singleOf(m *model.Model, module string, s *model.Single) *singleData {
@@ -40,13 +43,24 @@ func singleOf(m *model.Model, module string, s *model.Single) *singleData {
 	}
 	d.Query = fmt.Sprintf("SELECT %s FROM %s WHERE id = $1", strings.Join(columns, ", "), ident(e.Plural))
 	for i, c := range s.Checks {
-		asked, options := callerQuestions(m, c, i+1, "id", "caller")
+		group, optional := "id", ""
+		if c.From != nil {
+			d.Early = true
+			group = "record." + exported(c.From.Name+"-id")
+			if c.From.Optional {
+				optional, group = group, "*"+group
+			}
+		}
+		asked, options := callerQuestions(m, c, i+1, group, "caller")
 		d.Questions = append(d.Questions, asked...)
 		var pieces []string
 		for _, part := range c.Message {
 			pieces = append(pieces, strconv.Quote(part.Text))
 		}
-		d.Steps = append(d.Steps, step{Options: options, Message: strings.Join(pieces, " + ")})
+		d.Steps = append(d.Steps, step{Options: options, Message: strings.Join(pieces, " + "), Unlinked: optional})
+	}
+	if d.Early {
+		d.Hidden = d.Steps[0].Message
 	}
 	return d
 }
@@ -135,7 +149,22 @@ func New{{.Method}}Service(store dac.{{.Method}}Store) *{{.Method}}Service {
 // {{.Method}} returns one {{.Word}}, if the checks pass.
 func (s *{{.Method}}Service) {{.Method}}(ctx context.Context, id, caller int64) (domain.{{.Name}}, error) {
 	var none domain.{{.Name}}
+{{- if .Early}}
+	record, found, err := s.store.Find(ctx, id)
+	if err != nil {
+		return none, err
+	}
+	// Answering "not found" would show which numbers exist.
+	if !found {
+		return none, domain.Forbidden({{.Hidden}})
+	}
+{{- end}}
 {{- range .Steps}}
+{{- if .Unlinked}}
+	if {{.Unlinked}} == nil {
+		return none, domain.Forbidden({{.Message}})
+	}
+{{- end}}
 	{
 		held, err := {{(index .Options 0).Call}}
 		if err != nil {
@@ -156,6 +185,7 @@ func (s *{{.Method}}Service) {{.Method}}(ctx context.Context, id, caller int64) 
 		}
 	}
 {{- end}}
+{{- if not .Early}}
 	record, found, err := s.store.Find(ctx, id)
 	if err != nil {
 		return none, err
@@ -163,6 +193,7 @@ func (s *{{.Method}}Service) {{.Method}}(ctx context.Context, id, caller int64) 
 	if !found {
 		return none, domain.NotFound("there is no such {{.Word}}")
 	}
+{{- end}}
 	return record, nil
 }
 {{end}}

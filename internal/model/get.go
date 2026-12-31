@@ -198,11 +198,20 @@ func (m *Model) addSingle(s *parser.Scenario, listed map[string]string, fail fun
 
 	out := &Single{Name: s.Name, Path: s.Path, Label: s.Label, Line: g.Line, Entity: e}
 	for _, check := range s.Checks {
-		if check.Each || check.Field == "" || check.Target != e.Name {
-			fail(check.Line, "\"by id\" can only check \"current entity.%s has <field> in entity.%s\" yet", m.SignIn.Name, e.Name)
+		if check.Each || check.Field == "" {
+			fail(check.Line, "\"by id\" can only check \"current entity.%s has <field> in entity.<name>\" yet", m.SignIn.Name)
 			return
 		}
 		one := &Check{Line: check.Line}
+		// Another entity means the one this record links to.
+		if check.Target != e.Name {
+			links := linksTo(e, check.Target)
+			if len(links) != 1 {
+				fail(check.Line, "entity.%s needs exactly one link to entity.%s to check it", e.Name, check.Target)
+				return
+			}
+			one.From = &links[0]
+		}
 		if err := m.memberships(one, check); err != nil {
 			fail(check.Line, "%v", err)
 			return

@@ -274,6 +274,8 @@ var changes = []change{
 	{kind: "every club listed", file: "view-clubs.scenario.vf", edit: swap(`(?s)check each[^\n]*\n(get[^\n]*\n)otherwise skip it\n`, "$1")},
 	{kind: "admins' clubs only", file: "view-clubs.scenario.vf", edit: swap(`check each\(CHECK-CLUB-MEMBER\)`, "check each(CHECK-CLUB-ADMIN)")},
 	{kind: "anyone reads a club", file: "view-clubs.scenario.vf", edit: swap(`(?s)\(ONE\)\ncheck[^\n]*\n(get[^\n]*\n)otherwise[^\n]*\n`, "(ONE)\n$1")},
+	{kind: "anyone reads a job", file: "view-clubs.scenario.vf", edit: swap(`(?s)\(JOB\)\ncheck[^\n]*\n(get[^\n]*\n)otherwise[^\n]*\n`, "(JOB)\n$1")},
+	{kind: "admins read jobs", file: "view-clubs.scenario.vf", edit: swap(`(\(JOB\)\ncheck\(CHECK-CLUB)-MEMBER`, "$1-ADMIN")},
 	{kind: "list wants admins", file: "view-jobs.scenario.vf", edit: swap(`has role`, `has role "admin"`)},
 	{kind: "no list check", file: "view-jobs.scenario.vf", edit: swap(`(?s)^check [^\n]*\n(.*)otherwise [^\n]*\n`, "$1")},
 	{kind: "no membership rule", file: "job.entity.vf", edit: swap(`check doer[^\n]*\notherwise [^\n]*\n`, "")},

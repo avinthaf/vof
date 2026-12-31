@@ -122,6 +122,8 @@ type Check struct {
 	Sent   *Link
 	Theirs Reference // the sent record's link to the same entity
 	// The "has <field> in" form: the caller must be paired with a named record.
+	// From is the record's link that leads to the group, in "get ... by id".
+	From    *Reference
 	Member  *Membership
 	Or      []*Membership // any of these passes too
 	Named   *Link         // the sent link that names the record, or nil for a list

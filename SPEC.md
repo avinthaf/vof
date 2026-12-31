@@ -368,6 +368,16 @@ otherwise fail with "You are not a member of this board."
 
 This builds `GET /boards/{id}`. A refusal returns `403`.
 
+A check may ask about an entity the record links to.
+
+```
+check(CHECK-BOARD-MEMBER)
+get entity.task by id
+otherwise fail with "You are not a member of this board."
+```
+
+Here `entity.board` means this task's board. The task needs exactly one link to it.
+
 The checks run first. So a missing record also returns `403`, which hides what exists.
 
 With no check, a missing record returns `404`.

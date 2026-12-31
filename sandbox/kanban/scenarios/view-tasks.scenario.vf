@@ -1,3 +1,13 @@
+(SCENARIO-001)
 check(CHECK-BOARD-MEMBER)
 get entity.tasks for entity.board
 otherwise fail with "You are not a member of this board."
+
+(SCENARIO-002)
+# compiler will check entity.task relationship with entity.board to find the correct board
+# in order to run the check
+check(CHECK-BOARD-MEMBER)
+get entity.task by id
+otherwise fail with "You are not a member of this board."
+
+

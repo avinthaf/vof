@@ -1290,23 +1290,35 @@ func (w *writer) single(one *model.Single) {
 	key := func(parts ...any) string { return id(append([]any{"one", n}, parts...)...) }
 	path := "/" + e.Plural + "/%d"
 	// reach sets up the checks before "stop" to pass, and a record.
-	reach := func(stop int, choose map[*model.Check]int) (*scene, *obj) {
+	reach := func(stop int, choose map[*model.Check]int) (*scene, *obj, func(*model.Check) *obj) {
 		s := w.scene()
 		r := s.new(e.Name)
+		for _, check := range one.Checks {
+			if check.From != nil && r.links[check.From.Name] == nil {
+				r.links[check.From.Name] = s.new(check.From.Target)
+			}
+		}
 		s.keep(r)
 		for check, side := range choose {
 			s.choose[check] = side
 		}
-		for _, check := range one.Checks[:stop] {
-			s.meetAs(check, r, true)
+		// group is what a check asks about: the record, or one it links to.
+		group := func(check *model.Check) *obj {
+			if check.From != nil {
+				return r.links[check.From.Name]
+			}
+			return r
 		}
-		return s, r
+		for _, check := range one.Checks[:stop] {
+			s.meetAs(check, group(check), true)
+		}
+		return s, r, group
 	}
 	get := func(s *scene, who string, r *obj) string {
 		return fmt.Sprintf("a.call(%s, \"GET\", fmt.Sprintf(%q, %s), nil)", who, path, s.ref(r))
 	}
 	works := func(test, comment, proof string, choose map[*model.Check]int) {
-		s, r := reach(len(one.Checks), choose)
+		s, r, _ := reach(len(one.Checks), choose)
 		s.add("got := %s.expect(200)", get(s, "me", r))
 		s.add("if fmt.Sprintf(\"%%.0f\", got.body[\"id\"]) != fmt.Sprint(%s) {\n\t\tt.Errorf(\"got %%v\", got.body)\n\t}", s.ref(r))
 		w.test(s, name+"_"+test, comment, true, proof)
@@ -1318,23 +1330,35 @@ func (w *writer) single(one *model.Single) {
 				map[*model.Check]int{check: j + 1})
 		}
 		w.outsiders(check, name, key, i, func() (*scene, *obj, string, bool) {
-			s, r := reach(i, nil)
-			return s, r, get(s, "me", r), true
+			s, r, group := reach(i, nil)
+			return s, group(check), get(s, "me", r), true
 		})
+		if check.From != nil && !hasNobody(check) {
+			s, r, _ := reach(i, nil)
+			s.meetAs(check, s.new(check.From.Target), true)
+			s.add("%s.%s", get(s, "me", r), w.refused(s, check, "403"))
+			w.test(s, name+"_InAnother"+exported(check.From.Target),
+				"Passing for some other one is not enough.", true, key("other", i))
+		}
 	}
 
 	// A check about the caller fails first, so a missing record stays hidden.
 	status := 404
 	for _, check := range one.Checks {
-		if !slices.ContainsFunc(check.Any(), func(m *model.Membership) bool { return m.Nobody }) {
+		if check.From != nil || !hasNobody(check) {
 			status = 403
 		}
 	}
-	s, _ := reach(0, nil)
+	s, _, _ := reach(0, nil)
 	s.add("a.call(me, \"GET\", %q, nil).expect(%d)", "/"+e.Plural+"/999999", status)
 	w.test(s, name+"_Missing", "There is no such record.", true, key("missing"))
 
-	s, r := reach(len(one.Checks), nil)
+	s, r, _ := reach(len(one.Checks), nil)
 	s.add("%s.expect(401)", get(s, "nil", r))
 	w.test(s, name+"_SignedOut", "Signed out is refused.", false, key("signed-out"))
+}
+
+// hasNobody reports a "no entity.user has" way of passing.
+func hasNobody(c *model.Check) bool {
+	return slices.ContainsFunc(c.Any(), func(m *model.Membership) bool { return m.Nobody })
 }

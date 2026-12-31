@@ -35,6 +35,8 @@ type step struct {
 	Options []ask // passing any one is enough
 	Kind    string
 	Message string
+	// Unlinked is an optional link that must be set first.
+	Unlinked string
 }
 
 type ask struct {
