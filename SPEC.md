@@ -398,7 +398,7 @@ It builds `GET /boards/{id}/users`, matching the path that adds a member.
 {"items": [{"id": 1, "name": "Ann", "email": "ann@example.com", "teamId": 1, "role": "admin"}]}
 ```
 
-The newest records come first. `limit to page-size` works here; cursors don't yet.
+The newest records come first. `limit to page-size` and cursors work as on other lists.
 
 It can sit beside another list of the same entity, such as your team's users.
 
@@ -996,7 +996,9 @@ GET /notifications?pageSize=20&cursor=abc123
 
 `pageSize` outside the limit returns `400`. The defaults are 20, and 100 at most.
 
-`starting after cursor` adds `nextCursor`. The first request sends none, and `null` means the end.
+Every list pages by cursor. The reply carries `nextCursor`, and `null` means the end.
+
+You needn't write `starting after cursor`, though you may.
 
 A cursor remembers the last record. New records don't make any repeat or get skipped.
 
@@ -1291,6 +1293,16 @@ Each required field of the new entity must be set. The migration runs in one tra
 For a required link, `voc` suggests **expand and contract**: add, move the data, then tighten.
 
 The last step can't be written yet.
+
+### The diagram
+
+A file named `erd.vf` opens in VS Code as a canvas of every entity and link.
+
+Scroll to pan, pinch to zoom, and drag boxes to move them.
+
+The tables come from the entity files, so the diagram can't go stale. `erd.vf` only keeps where each box sits.
+
+`voc erd` prints the same data as JSON.
 
 ## 10. Errors and warnings
 

@@ -9,6 +9,14 @@
   "categories": ["Programming Languages"],
   "main": "./extension.js",
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "vof.erd",
+        "displayName": "VOF diagram",
+        "selector": [{ "filenamePattern": "erd.vf" }],
+        "priority": "default"
+      }
+    ],
     "configuration": {
       "title": "VOF",
       "properties": {

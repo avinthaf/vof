@@ -32,10 +32,14 @@ const usage = `usage:
   voc check [folder]
   voc build [-out folder] [folder]
   voc migrate [-out folder] [folder]
-  voc symbols [folder]`
+  voc symbols [folder]
+  voc erd [folder]`
+
+// The diagram file keeps where you put each box. It defines nothing.
+const diagramFile = "erd.vf"
 
 func main() {
-	if len(os.Args) < 2 || !slices.Contains([]string{"check", "build", "migrate", "symbols"}, os.Args[1]) {
+	if len(os.Args) < 2 || !slices.Contains([]string{"check", "build", "migrate", "symbols", "erd"}, os.Args[1]) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -63,12 +67,20 @@ func main() {
 		return
 	}
 
+	if command == "erd" {
+		if err := erd(root, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var files []*parser.File
 	var scenarios []*parser.Scenario
 	failed := false
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		// The changes file answers "voc migrate". It defines nothing.
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".vf") || d.Name() == generate.ChangesFile {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".vf") || d.Name() == generate.ChangesFile || d.Name() == diagramFile {
 			return err
 		}
 		src, err := os.ReadFile(path)

@@ -4,6 +4,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const diagram = require('./erd');
 
 const known = new Map(); // project folder to its last good entities
 
@@ -70,7 +71,7 @@ const completion = {
 
 // report turns the output of "voc check" into underlines.
 async function report(document, problems) {
-  if (document.languageId !== 'vof') return;
+  if (document.languageId !== 'vof' || path.basename(document.uri.fsPath) === 'erd.vf') return;
   const root = project(document.uri.fsPath);
   const { error, stderr } = await run(['check', root]);
   if (error && error.code === 'ENOENT') {
@@ -108,6 +109,7 @@ function activate(context) {
   const check = (document) => report(document, problems);
   context.subscriptions.push(
     problems,
+    diagram.register(context, run, project),
     vscode.languages.registerCompletionItemProvider('vof', completion, '.'),
     vscode.workspace.onDidSaveTextDocument(check),
     vscode.workspace.onDidOpenTextDocument(check),

@@ -8,7 +8,7 @@ import { load, type BoardInfo, type Page, type Task, type User } from '@/lib/api
 import { createTeam } from './actions';
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ board?: string }> }) {
-  // The list files state no cursor, so 100 is the most we can read.
+  // Only the first page is read, so 100 is the most shown.
   const users = await load<Page<User>>('/users?pageSize=100');
 
   // With no team, the teammate list is empty. With one, it includes you.

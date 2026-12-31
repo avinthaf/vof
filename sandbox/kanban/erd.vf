@@ -1,0 +1,9 @@
+# VOF diagram. Open it to zoom, pan and drag the boxes.
+# The tables come from your entity files. Only positions are kept here.
+
+board at 420 0
+board+user at 780 603
+notification at 875 -51
+task at 921 138
+team at 4 -23
+user at 420 190

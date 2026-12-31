@@ -527,6 +527,7 @@ func (l *ledger) rosters(m *model.Model) {
 		l.need(key("order"), here, "%s lists the newest first", n)
 		l.need(key("most"), here, "%s refuses too large a page", n)
 		l.need(key("default"), here, "%s returns the usual page size", n)
+		l.need(key("cursor"), here, "%s pages follow on from the cursor", n)
 		l.need(key("signed-out"), here, "%s refuses a signed-out caller", n)
 		for i, c := range one.Checks {
 			where := at(one.Path, c.Line)

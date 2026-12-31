@@ -46,7 +46,7 @@ func rosterOf(m *model.Model, module string, r *model.Roster) *rosterData {
 	add("p."+ident(r.Field.Name), value)
 
 	table, _, _ := pairTable(m, r.Pair)
-	d.Query = fmt.Sprintf("SELECT %s FROM %s p JOIN %s m ON m.id = p.%s_id WHERE p.%s_id = $1 AND p.%s IS NOT NULL ORDER BY m.id DESC LIMIT $2",
+	d.Query = fmt.Sprintf("SELECT %s FROM %s p JOIN %s m ON m.id = p.%s_id WHERE p.%s_id = $1 AND p.%s IS NOT NULL AND ($3::bigint IS NULL OR m.id < $3) ORDER BY m.id DESC LIMIT $2",
 		strings.Join(columns, ", "), table, ident(e.Plural), snake(e.Name), snake(r.Group.Name), ident(r.Field.Name))
 	for i, c := range r.Checks {
 		asked, options := callerQuestions(m, c, i+1, "id", "caller")
@@ -80,7 +80,7 @@ import (
 
 // {{.Method}}Store is the data the request needs.
 type {{.Method}}Store interface {
-	{{.Method}}(ctx context.Context, group int64, limit int) ([]domain.{{.Method}}Item, error)
+	{{.Method}}(ctx context.Context, group int64, after *domain.Position, limit int) ([]domain.{{.Method}}Item, *domain.Position, error)
 {{- range .Questions}}
 	{{.Name}}(ctx context.Context, {{.Params}}) (bool, error)
 {{- end}}
@@ -107,11 +107,16 @@ func New{{.Method}}Store(db *pgxpool.Pool) *{{.Method}}Store {
 	return &{{.Method}}Store{db: db}
 }
 
-// {{.Method}} returns the members, newest first.
-func (s *{{.Method}}Store) {{.Method}}(ctx context.Context, group int64, limit int) ([]domain.{{.Method}}Item, error) {
-	rows, err := conn(ctx, s.db).Query(ctx, ~{{.Query}}~, group, limit)
+// {{.Method}} returns one page of members, newest first, and where the next starts.
+func (s *{{.Method}}Store) {{.Method}}(ctx context.Context, group int64, after *domain.Position, limit int) ([]domain.{{.Method}}Item, *domain.Position, error) {
+	var last *int64
+	if after != nil {
+		last = &after.ID
+	}
+	// One extra row shows whether there is another page.
+	rows, err := conn(ctx, s.db).Query(ctx, ~{{.Query}}~, group, limit+1, last)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
@@ -123,11 +128,15 @@ func (s *{{.Method}}Store) {{.Method}}(ctx context.Context, group int64, limit i
 			{{.}},
 {{- end}}
 		); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if len(records) == limit {
+			end := records[limit-1].ID
+			return records, &domain.Position{ID: end}, nil
 		}
 		records = append(records, record)
 	}
-	return records, rows.Err()
+	return records, nil, rows.Err()
 }
 {{range .Questions}}
 // {{.Name}} answers one check.
@@ -158,35 +167,37 @@ func New{{.Method}}Service(store dac.{{.Method}}Store) *{{.Method}}Service {
 }
 
 // {{.Method}} returns the members, if the checks pass.
-func (s *{{.Method}}Service) {{.Method}}(ctx context.Context, id, caller int64, limit int) ([]domain.{{.Method}}Item, error) {
+func (s *{{.Method}}Service) {{.Method}}(ctx context.Context, id, caller int64, after *domain.Position, limit int) ([]domain.{{.Method}}Item, *domain.Position, error) {
 {{- range .Steps}}
 	{
 		held, err := {{(index .Options 0).Call}}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		allowed := {{if (index .Options 0).Not}}!{{end}}held
 {{- range slice .Options 1}}
 		if !allowed {
 			held, err = {{.Call}}
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			allowed = {{if .Not}}!{{end}}held
 		}
 {{- end}}
 		if !allowed {
-			return nil, domain.Forbidden({{.Message}})
+			return nil, nil, domain.Forbidden({{.Message}})
 		}
 	}
 {{- end}}
-	return s.store.{{.Method}}(ctx, id, limit)
+	return s.store.{{.Method}}(ctx, id, after, limit)
 }
 {{end}}
 
 {{define "members-handler"}}package handler
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -216,7 +227,15 @@ func {{.Method}}(s *service.{{.Method}}Service) http.HandlerFunc {
 			}
 			limit = n
 		}
-		records, err := s.{{.Method}}(r.Context(), id, signedIn(r), limit)
+		var after *domain.Position
+		if sent := r.URL.Query().Get("cursor"); sent != "" {
+			data, err := base64.RawURLEncoding.DecodeString(sent)
+			if err != nil || json.Unmarshal(data, &after) != nil {
+				fail(w, domain.Invalid("that cursor is not valid"))
+				return
+			}
+		}
+		records, next, err := s.{{.Method}}(r.Context(), id, signedIn(r), after, limit)
 		if err != nil {
 			fail(w, err)
 			return
@@ -226,7 +245,17 @@ func {{.Method}}(s *service.{{.Method}}Service) http.HandlerFunc {
 {{template "response-value" .}}
 			items = append(items, response)
 		}
-		reply(w, http.StatusOK, map[string]any{"items": items})
+		var cursor *string // null when this is the last page
+		if next != nil {
+			data, err := json.Marshal(next)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			text := base64.RawURLEncoding.EncodeToString(data)
+			cursor = &text
+		}
+		reply(w, http.StatusOK, map[string]any{"items": items, "nextCursor": cursor})
 	}
 }
 {{end}}

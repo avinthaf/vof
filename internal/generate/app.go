@@ -803,7 +803,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		shared["internal/service/vof_event_gen.go"] = "service-events"
 		shared["internal/worker/vof_worker_gen.go"] = "worker"
 	}
-	if len(m.Lists) > 0 {
+	if len(m.Lists)+len(m.Rosters) > 0 {
 		data.Lists = true
 		shared["internal/domain/vof_page_gen.go"] = "page"
 	}

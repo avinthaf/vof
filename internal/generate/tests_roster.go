@@ -75,6 +75,20 @@ func (w *writer) roster(one *model.Roster) {
 	s.add("if len(got) < 2 || !slices.Equal(got, sorted) {\n\t\tt.Errorf(\"listed %%v\", got)\n\t}")
 	w.test(s, name+"_NewestFirst", "The newest come first.", true, key("order"))
 
+	if one.Max < 2 {
+		w.cannot(key("cursor"), "pages of one are not tried yet")
+	} else {
+		s, group = reach(len(one.Checks), nil)
+		join(s, group, 3)
+		s.add("first := %s.expect(200)", get(s, "me", group, "?pageSize=2"))
+		s.add("cursor, _ := first.body[\"nextCursor\"].(string)")
+		s.add("rest := a.call(me, \"GET\", fmt.Sprintf(%q, %s)+cursor, nil).expect(200)", path+"?pageSize=2&cursor=", s.ref(group))
+		s.add("seen := append(first.ids(), rest.ids()...)")
+		s.add("slices.Sort(seen)")
+		s.add("if len(first.ids()) != 2 || len(rest.ids()) == 0 || len(slices.Compact(seen)) != len(first.ids())+len(rest.ids()) {\n\t\tt.Errorf(\"pages held %%v\", seen)\n\t}")
+		w.test(s, name+"_Pages", "The next page follows on, with no repeats.", true, key("cursor"))
+	}
+
 	s, group = reach(len(one.Checks), nil)
 	s.add("%s.expect(200)", get(s, "me", group, fmt.Sprintf("?pageSize=%d", one.Max)))
 	s.add("%s.expect(400)", get(s, "me", group, fmt.Sprintf("?pageSize=%d", one.Max+1)))

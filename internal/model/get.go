@@ -33,7 +33,7 @@ type List struct {
 	OrderBy      *parser.Field // nil orders by ID
 	Descending   bool
 	Default, Max int
-	Cursor       bool
+	Cursor       bool // always: every list pages by cursor
 }
 
 func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(int, string, ...any)) {
@@ -82,7 +82,7 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 	}
 
 	l := &List{Name: s.Name, Path: s.Path, Line: g.Line, LimitLine: g.LimitLine,
-		CursorLine: g.CursorLine, OrderLine: g.OrderLine, Entity: e, Owner: found[0], Through: through, Cursor: g.Cursor,
+		CursorLine: g.CursorLine, OrderLine: g.OrderLine, Entity: e, Owner: found[0], Through: through, Cursor: true,
 		Descending: g.Descending, Default: g.Default, Max: cmp.Or(g.Max, largestPage), Named: g.Named, Label: s.Label}
 	for _, check := range s.Checks {
 		if check.Each {

@@ -32,8 +32,8 @@ func (m *Model) addRoster(s *parser.Scenario, listed map[string]string, fail fun
 	case m.SignIn == nil:
 		fail(g.Line, `"get" needs an entity that authenticates`)
 		return
-	case g.Cursor || g.OrderBy != nil:
-		fail(g.Line, `a list of members only takes "limit to page-size" yet`)
+	case g.OrderBy != nil:
+		fail(g.Line, `a list of members cannot be ordered another way yet`)
 		return
 	}
 	pair := m.pairing(group.Name, member.Name)
