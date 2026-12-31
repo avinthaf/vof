@@ -382,6 +382,27 @@ The checks run first. So a missing record also returns `403`, which hides what e
 
 With no check, a missing record returns `404`.
 
+#### Values of your own
+
+```
+check current entity.user has team-role "admin"
+    or no entity.user has team-role "admin" in entity.team
+```
+
+The first line reads a field on whoever is signed in.
+
+The second passes while nobody in your team has that value.
+
+It needs `has one entity.team` checked first, if the link may be empty.
+
+```
+then update current entity.user.team-role to "admin"
+```
+
+This sets a field of the caller after the new record is saved.
+
+Both save together or not at all. They only work with `create` so far.
+
 #### Listing members
 
 ```

@@ -26,6 +26,8 @@ func (s *scene) meet(c *model.Check, record *obj, body map[string]string, pass b
 		return to
 	}
 	switch {
+	case len(c.Holds) > 0:
+		return s.meetHolds(c, pass)
 	case c.Member != nil:
 		// The request names the group. Passing needs one of the options.
 		s.meetAs(c, s.named(c, record, body), pass)
@@ -74,6 +76,8 @@ func sentKey(l model.Link) string {
 // describe names a test after the check that fails.
 func describe(c *model.Check) string {
 	switch {
+	case len(c.Holds) > 0:
+		return "Not" + exported(c.Holds[0].Value)
 	case c.Member != nil:
 		return "NotIn" + exported(c.Member.Group)
 	case c.Sent != nil:
@@ -126,7 +130,7 @@ func (w *writer) refused(s *scene, c *model.Check, status string) string {
 
 // statusOf is what a refusal answers.
 func statusOf(c *model.Check, creating bool) string {
-	if c.Member != nil || !creating && c.Record != nil && c.Self {
+	if c.Member != nil || len(c.Holds) > 0 || !creating && c.Record != nil && c.Self {
 		return "403"
 	}
 	return "409"
@@ -341,6 +345,9 @@ func (w *writer) create(c *model.Create) {
 		for _, j := range c.Joins {
 			add(pairIs(w.m, e, j, "made.id()", "me.id"), key("join"))
 		}
+		for _, set := range c.Sets {
+			add(columnIs(w.m.SignIn, "me.id", set.Field, strconv.Quote(set.Value)), key("set", set.Field.Name))
+		}
 		for _, o := range c.Own {
 			sent[o.Name] = true
 			add(linkIs(e, "made.id()", o.Name, s.ref(record.links[o.Name])), key("own", o.Name))
@@ -395,6 +402,17 @@ func (w *writer) create(c *model.Create) {
 				return s, record.links[check.Named.Name], call(body), true
 			})
 			continue
+		}
+		for j := 1; j < len(check.Holds); j++ {
+			s := w.scene()
+			s.choose[check] = j
+			_, body, ok := w.arrange(s, c, -1)
+			if !ok {
+				w.cannot(key("or", i, j), "no setup reaches it")
+				continue
+			}
+			s.add("%s.expect(201)", call(body))
+			w.test(s, name+"_"+holdName(check.Holds[j]), "This way of passing works too.", who == "me", key("or", i, j))
 		}
 		s := w.scene()
 		_, body, ok := w.arrange(s, c, i)

@@ -1,6 +1,7 @@
 check current entity.user has no entity.team
 then create one entity.team with name
 then link current entity.user to entity.team
+then update current entity.user.team-role to "admin"
 otherwise fail with "User is already in a team."
 
 # Create a new team then update entity.user.team_id

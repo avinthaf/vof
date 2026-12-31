@@ -152,6 +152,9 @@ func obligations(m *model.Model) *ledger {
 		}
 		for i, check := range c.Checks {
 			l.need(id("create", n, "check", i), at(c.Path, check.Line), "%s: this check refuses with its message", n)
+			for j := 1; j < len(check.Holds); j++ {
+				l.need(id("create", n, "or", i, j), at(c.Path, check.Line), "%s: each side of \"or\" passes", n)
+			}
 			if check.Member != nil {
 				if _, ok := otherValue(check); ok {
 					l.need(id("create", n, "wrong", i), at(c.Path, check.Line), "%s: the wrong %s is refused", n, check.Member.Field)
@@ -163,6 +166,9 @@ func obligations(m *model.Model) *ledger {
 		}
 		for _, j := range c.Joins {
 			l.need(id("create", n, "join"), at(c.Path, j.Line), "%s pairs the new %s with the caller", n, words(e.Name))
+		}
+		for _, set := range c.Sets {
+			l.need(id("create", n, "set", set.Field.Name), at(c.Path, set.Line), "%s sets the caller's %s", n, set.Field.Name)
 		}
 		for _, o := range c.Own {
 			l.need(id("create", n, "own", o.Name), at(c.Path, o.Line), "%s links the new record's %s", n, o.Name)

@@ -79,6 +79,9 @@ var memberSource = replaceTildes(`
 {{- end}}
 {{- range .Joins}}
 	{{.Method}}(ctx context.Context, id, member int64) error
+{{- end}}
+{{- range .Values}}
+	{{.Method}}(ctx context.Context, id int64, value string) error
 {{- end}}{{end}}
 
 {{define "member-queries"}}
@@ -94,6 +97,13 @@ func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id{{if not .Anyone}},
 // {{.Method}} pairs the two records.
 func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id, member int64) error {
 	_, err := conn(ctx, s.db).Exec(ctx, ~{{.Query}}~, id, member{{range .Args}}, {{.}}{{end}})
+	return err
+}
+{{end}}
+{{- range .Values}}
+// {{.Method}} stores the value.
+func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id int64, value string) error {
+	_, err := conn(ctx, s.db).Exec(ctx, ~{{.Query}}~, id, value)
 	return err
 }
 {{end}}{{end}}

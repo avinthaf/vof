@@ -93,7 +93,7 @@ type {{.Method}}Store interface {
 package dal
 
 import (
-{{- if or .Create .Update .SignIn .Getters .Texts .Setters .Delete .Exists .Inserts .Members}}
+{{- if or .Create .Update .SignIn .Getters .Texts .Setters .Delete .Exists .Inserts .Members .Values}}
 	"context"
 {{- end}}
 {{- if or .Create .Update .SignIn .Getters .Texts .Delete .PgErrors}}
@@ -567,7 +567,7 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 		return record, err
 	}
 {{- range .Create.Adds}}
-	if err := s.{{.Dep}}.{{.Method}}(ctx, {{if .NewFirst}}record.ID, in.{{$.Create.Current}}{{else}}in.{{$.Create.Current}}, record.ID{{end}}); err != nil {
+	if err := s.{{.Dep}}.{{.Method}}(ctx, {{if .Value}}in.{{$.Create.Current}}, {{.Value}}{{else if .NewFirst}}record.ID, in.{{$.Create.Current}}{{else}}in.{{$.Create.Current}}, record.ID{{end}}); err != nil {
 		return record, err
 	}
 {{- end}}

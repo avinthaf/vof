@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/format"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -45,6 +46,7 @@ type store struct {
 	Table                              string
 	Getters                            []getter // read this table's links
 	Members                            []member
+	Values                             []member // set one value
 	Joins                              []join
 	Setters                            []linkMethod // set them
 	Texts                              []linkMethod // read a value for a message
@@ -179,6 +181,7 @@ type own struct {
 }
 
 type add struct {
+	Value       string // a Go string to store, instead of the new ID
 	Method, Dep string
 	// NewFirst passes the new record's ID before the signed-in one.
 	NewFirst bool
@@ -326,7 +329,9 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 	// build turns one check into what the service template needs.
 	build := func(e *model.Entity, ch *model.Check, changes bool) check {
 		var one check
-		if ch.Member != nil {
+		if len(ch.Holds) > 0 {
+			// The caller adds these. Only the message is read here.
+		} else if ch.Member != nil {
 			group := byName[ch.Member.Group]
 			for _, member := range ch.Any() {
 				one.Allow = append(one.Allow, option{Dep: use(e, group), Holds: holds(m, member, get(group)),
@@ -506,6 +511,19 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			out.Own = append(out.Own, set)
 		}
 		for _, ch := range c.Checks {
+			if len(ch.Holds) > 0 {
+				one := build(e, ch, false)
+				holder := get(m.SignIn)
+				for _, h := range ch.Holds {
+					method, query := valueQuestion(holder, h)
+					holder.Members = append(holder.Members, member{method, query, true})
+					dep := use(e, m.SignIn)
+					one.Allow = append(one.Allow, option{Dep: dep, Holds: method, Value: h.Value, Not: h.Nobody,
+						Call: fmt.Sprintf("s.%s.%s(ctx, in.%s, %q)", dep, method, out.Current, h.Value)})
+				}
+				out.Members = append(out.Members, one)
+				continue
+			}
 			// Lock the row only when this request goes on to change it.
 			changes := slices.ContainsFunc(c.Back, func(b model.Back) bool { return b.Reference.Name == ch.Mine.Name })
 			if ch.Member != nil {
@@ -524,6 +542,13 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		}
 		for _, j := range c.Joins {
 			out.Adds = append(out.Adds, joins(m, j, e, get(e)))
+		}
+		for _, set := range c.Sets {
+			holder := get(m.SignIn)
+			method := "Set" + exported(set.Field.Name) + "Value"
+			holder.Values = append(holder.Values, member{Method: method, Query: fmt.Sprintf(
+				"UPDATE %s SET %s = $2 WHERE id = $1", holder.Table, ident(set.Field.Name))})
+			out.Adds = append(out.Adds, add{Method: method, Dep: use(e, m.SignIn), Value: strconv.Quote(set.Value)})
 		}
 
 		for _, r := range e.Rules {
@@ -666,6 +691,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			s.Getters = unrepeated(s.Getters, func(g getter) string { return g.Method })
 			s.Setters = unrepeated(s.Setters, func(l linkMethod) string { return l.Method })
 			s.Members = unrepeated(s.Members, func(x member) string { return x.Method })
+			s.Values = unrepeated(s.Values, func(x member) string { return x.Method })
 			s.Texts = unrepeated(s.Texts, func(l linkMethod) string { return l.Method })
 			s.PgErrors = s.Create != nil || s.Update != nil || s.Delete != nil && len(s.Delete.Blockers) > 0 ||
 				slices.ContainsFunc(s.Setters, func(l linkMethod) bool { return len(l.Rules) > 0 })
@@ -934,4 +960,17 @@ func called(options []option, group, current string) {
 		}
 		options[i].Call = fmt.Sprintf("s.%s.%s(ctx, %s, %s%q)", o.Dep, o.Holds, group, who, o.Value)
 	}
+}
+
+// valueQuestion asks about a value on the caller, or those beside them.
+func valueQuestion(holder *store, h model.Hold) (method, query string) {
+	column := ident(h.Field.Name)
+	if h.Among == nil {
+		return "Has" + exported(h.Field.Name), fmt.Sprintf(
+			"SELECT EXISTS (SELECT 1 FROM %s WHERE id = $1 AND %s::text = $2)", holder.Table, column)
+	}
+	link := snake(h.Among.Name) + "_id"
+	return "Any" + exported(h.Among.Name) + "Has" + exported(h.Field.Name), fmt.Sprintf(
+		"SELECT EXISTS (SELECT 1 FROM %s WHERE %s = (SELECT %s FROM %s WHERE id = $1) AND %s::text = $2)",
+		holder.Table, link, link, holder.Table, column)
 }

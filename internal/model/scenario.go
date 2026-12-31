@@ -21,9 +21,10 @@ type Create struct {
 	References []Link  // links the caller sends
 	Password   string  // the caller's key for the password, or empty
 	Checks     []*Check
-	Own        []Own  // links on the new record, filled from the session
-	Back       []Back // links on the signed-in record, set afterwards
-	Joins      []Join // pairs made with the signed-in record, afterwards
+	Own        []Own      // links on the new record, filled from the session
+	Back       []Back     // links on the signed-in record, set afterwards
+	Joins      []Join     // pairs made with the signed-in record, afterwards
+	Sets       []SetValue // values set on the signed-in record, afterwards
 }
 
 // Join pairs the new record with the signed-in one.
@@ -36,7 +37,7 @@ type Join struct {
 // NeedsSignIn reports whether the request uses "current".
 func (c *Create) NeedsSignIn() bool {
 	// A logged creation records who did it.
-	return c.Entity.LogCreation || len(c.Checks)+len(c.Own)+len(c.Back)+len(c.Joins) > 0
+	return c.Entity.LogCreation || len(c.Checks)+len(c.Own)+len(c.Back)+len(c.Joins)+len(c.Sets) > 0
 }
 
 // Field is an entity field as this request receives it.
@@ -123,10 +124,12 @@ type Check struct {
 	Theirs Reference // the sent record's link to the same entity
 	// The "has <field> in" form: the caller must be paired with a named record.
 	// From is the record's link that leads to the group, in "get ... by id".
-	From    *Reference
-	Member  *Membership
-	Or      []*Membership // any of these passes too
-	Named   *Link         // the sent link that names the record, or nil for a list
+	From   *Reference
+	Member *Membership
+	Or     []*Membership // any of these passes too
+	Named  *Link         // the sent link that names the record, or nil for a list
+	// Holds is a check on a value of signed-in records. Any one passes.
+	Holds   []Hold
 	Message []Part
 	Line    int
 }
@@ -163,6 +166,10 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 			errs = append(errs, fmt.Errorf("%s:%d: %s", s.Path, line, fmt.Sprintf(format, args...)))
 		}
 
+		if len(s.Sets) > 0 && len(s.Creates) != 1 {
+			fail(s.Sets[0].Line, "\"update current ...\" only goes with \"create\" for now")
+			continue
+		}
 		if s.When != nil {
 			whens = append(whens, s)
 			continue
@@ -246,6 +253,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		before := len(errs)
 		m.links(s, c, fail)
 		c.inputs(line, createFail)
+		m.sets(s, c, fail)
 		// Checks read the inputs, so those must be right first.
 		if len(errs) == before {
 			m.checks(s, c, nil, fail)
@@ -615,6 +623,18 @@ func camel(name string) string {
 func (m *Model) checks(s *parser.Scenario, c *Create, gone *Entity, fail func(int, string, ...any)) {
 	for _, check := range s.Checks {
 		out := &Check{Absent: check.Absent, Line: check.Line}
+		if m.holding(check) {
+			if gone != nil {
+				fail(check.Line, "a check on \"%s\" only works when creating, for now", check.Field)
+				continue
+			}
+			if err := m.holdCheck(out, check, c); err != nil {
+				fail(check.Line, "%v", err)
+				continue
+			}
+			c.Checks = append(c.Checks, out)
+			continue
+		}
 		if check.Field != "" {
 			if gone != nil {
 				fail(check.Line, "\"has %s in\" is not supported when updating or deleting yet", check.Field)
@@ -688,6 +708,8 @@ func (m *Model) pairing(a, b string) *ManyToMany {
 // membership reads "current entity.user has role in entity.board".
 func (m *Model) membership(check parser.Check) (*Membership, error) {
 	switch {
+	case check.Target == "":
+		return nil, errors.New("checking a field of your own only works when creating, for now")
 	case m.SignIn == nil:
 		return nil, errors.New(`"current" needs an entity that authenticates`)
 	case !check.Nobody && check.Current != m.SignIn.Name:

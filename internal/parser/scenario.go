@@ -27,6 +27,7 @@ type Scenario struct {
 	Links   []LinkLine
 	Deletes []DeleteLine
 	Updates []UpdateLine
+	Sets    []SetLine
 	Label   string      // from a "(NAME)" line above the block
 	Others  []*Scenario // later blocks in the same file
 	When    *When       // set for a "when" file, which has nothing else
@@ -39,6 +40,12 @@ type UpdateLine struct {
 	Entity string
 	With   []string // nil means every field and link
 	Line   int
+}
+
+// SetLine reads: update current entity.a.<field> to "value"
+type SetLine struct {
+	Entity, Field, Value string
+	Line                 int
 }
 
 // DeleteLine reads: delete entity.a
@@ -258,7 +265,7 @@ func pair(path string, checks []Check, fails []failLine) error {
 // step reads one statement of a scenario.
 func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 	line := p.tokens[0].line
-	actions := len(s.Creates) + len(s.Links) + len(s.Deletes) + len(s.Updates)
+	actions := len(s.Creates) + len(s.Links) + len(s.Deletes) + len(s.Updates) + len(s.Sets)
 
 	if m := namedPattern.FindStringSubmatch(p.peek()); m != nil {
 		p.pos++
@@ -377,7 +384,13 @@ func (p *sentence) condition() (c Check, err error) {
 		}
 		c.Absent = p.accept("no")
 		if !c.Absent && !p.accept("one") {
+			at := p.pos
 			if c.Field, c.Value, err = p.holding(); err != nil {
+				// A field of the caller's own has no "in".
+				if own, ok := p.ownField(at); ok {
+					own.Current = c.Current
+					return own, nil
+				}
 				return c, err
 			}
 		}
@@ -410,6 +423,9 @@ func (p *sentence) condition() (c Check, err error) {
 			}
 		}
 	}
+	if c.Nobody {
+		p.accept("current") // "in current entity.team" reads the same
+	}
 	if c.Target, err = p.entity(); err != nil {
 		return c, err
 	}
@@ -422,6 +438,22 @@ func (p *sentence) condition() (c Check, err error) {
 		p.pos++
 	}
 	return c, nil
+}
+
+// ownField reads: <field> "value", with nothing after but "or".
+func (p *sentence) ownField(at int) (Check, bool) {
+	back := p.pos
+	p.pos = at
+	c := Check{Field: p.peek()}
+	if namePattern.MatchString(c.Field) {
+		p.pos++
+		var ok bool
+		if c.Value, ok = p.quoted(); ok && (p.pos == len(p.tokens) || p.peek() == "or") {
+			return c, true
+		}
+	}
+	p.pos = back
+	return c, false
 }
 
 // lacks reads: entity.a has no <field> [of <value>] in entity.b
@@ -467,6 +499,9 @@ func (p *sentence) belongs(c Check) (Check, error) {
 
 // update reads: update entity.a [with <name>, ...]
 func (p *sentence) update(s *Scenario, line int) error {
+	if p.accept("current") {
+		return p.setField(s, line)
+	}
 	if !p.accept("one") {
 		p.accept("the")
 	}
@@ -489,6 +524,26 @@ func (p *sentence) update(s *Scenario, line int) error {
 		}
 	}
 	s.Updates = append(s.Updates, u)
+	return p.end()
+}
+
+// setField reads the end of: update current entity.a.<field> to "value"
+func (p *sentence) setField(s *Scenario, line int) error {
+	name, ok := strings.CutPrefix(p.peek(), "entity.")
+	set := SetLine{Line: line}
+	var dotted bool
+	set.Entity, set.Field, dotted = strings.Cut(name, ".")
+	if !ok || !dotted || !namePattern.MatchString(set.Entity) || !namePattern.MatchString(set.Field) {
+		return p.fail("expected entity.<name>.<field>")
+	}
+	p.pos++
+	if err := p.expect("to"); err != nil {
+		return err
+	}
+	if set.Value, ok = p.quoted(); !ok {
+		return p.fail(`expected a value in "quotes"`)
+	}
+	s.Sets = append(s.Sets, set)
 	return p.end()
 }
 

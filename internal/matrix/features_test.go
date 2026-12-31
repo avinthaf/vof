@@ -420,6 +420,17 @@ var extras = map[string]map[string]string{
 		"view-jobs.scenario.vf": "check current entity.user has role in entity.club\nget entity.jobs for entity.club\n" +
 			"limit to page-size with default 2 and at most 5\nstarting after cursor\notherwise fail with \"Members only.\"\n",
 	},
+	"team ranks": {
+		"user.entity.vf": "one entity.user has unique email as email, rank as enums \"admin\", \"member\" with default \"member\"\n" +
+			"one entity.user authenticates with email and password\none entity.user may have one entity.team\n",
+		"team.entity.vf": "one entity.team has name\n",
+		"hall.entity.vf": "one entity.hall has name, one entity.team\n",
+		"create-team.scenario.vf": "check current entity.user has no entity.team\ncreate one entity.team\nthen link current entity.user to entity.team\n" +
+			"then update current entity.user.rank to \"admin\"\notherwise fail with \"Already in a team.\"\n",
+		"create-hall.scenario.vf": "check current entity.user has one entity.team\ncheck current entity.user has rank \"admin\"\n" +
+			"    or no entity.user has rank \"admin\" in current entity.team\ncreate one entity.hall with name\n" +
+			"then link entity.hall to current entity.team\notherwise fail with \"Join a team.\"\notherwise fail with \"Admins only.\"\n",
+	},
 	"nobody signs in": {
 		"thing.entity.vf":          "one entity.thing has name with at most 40 characters, size as number\none entity.thing may have note\n",
 		"create-thing.scenario.vf": "create one entity.thing\n",
