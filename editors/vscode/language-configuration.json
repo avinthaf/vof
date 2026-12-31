@@ -1,4 +1,4 @@
 {
-  "comments": { "lineComment": "#" },
+  "comments": { "lineComment": "#", "blockComment": ["/*", "*/"] },
   "autoClosingPairs": [{ "open": "\"", "close": "\"" }]
 }

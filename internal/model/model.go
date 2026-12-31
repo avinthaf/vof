@@ -79,10 +79,11 @@ type ManyToMany struct {
 
 // Membership is a condition on a many-to-many pair.
 type Membership struct {
-	Pair  ManyToMany
-	Group string // the side whose record is named
-	Field string
-	Value string // empty when any value will do
+	Nobody bool // passes when no member is paired that way
+	Pair   ManyToMany
+	Group  string // the side whose record is named
+	Field  string
+	Value  string // empty when any value will do
 }
 
 // Other is the side of the pair that is not the group.

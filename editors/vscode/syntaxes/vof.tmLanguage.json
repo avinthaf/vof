@@ -3,6 +3,11 @@
   "scopeName": "source.vof",
   "patterns": [
     {
+      "name": "comment.block.vof",
+      "begin": "^\\s*/\\*",
+      "end": "\\*/\\s*$"
+    },
+    {
       "name": "comment.line.number-sign.vof",
       "match": "^\\s*#.*$"
     },
@@ -39,7 +44,7 @@
     },
     {
       "name": "storage.modifier.vof",
-      "match": "(?<![\\w.-])(has|have|may|unique|many|no|with default|with fieldname|with|at most|at least|default|belongs to|on delete (?:block|remove|clear))(?![\\w-])"
+      "match": "(?<![\\w.-])(has|have|may|unique|many|no|with default|with fieldname|with|at most|at least|default|belongs to|or|on delete (?:block|remove|clear))(?![\\w-])"
     },
     {
       "name": "constant.language.vof",

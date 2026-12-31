@@ -32,7 +32,9 @@ type scene struct {
 	used map[*obj]bool
 	// pairs are rows of many-to-many tables.
 	pairs []*paired
-	body  []string // the test's lines after setup
+	// choose picks which side of an "or" the setup satisfies.
+	choose map[*model.Check]int
+	body   []string // the test's lines after setup
 }
 
 // writer derives the tests from the model.
@@ -46,7 +48,7 @@ type writer struct {
 }
 
 func (w *writer) scene() *scene {
-	s := &scene{w: w, used: map[*obj]bool{}}
+	s := &scene{w: w, used: map[*obj]bool{}, choose: map[*model.Check]int{}}
 	if w.m.SignIn != nil {
 		s.me = &obj{name: "me", entity: w.m.SignIn, links: map[string]*obj{}, fields: map[string]string{}}
 		s.all = append(s.all, s.me)

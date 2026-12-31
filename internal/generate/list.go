@@ -34,7 +34,9 @@ func lists(m *model.Model, byName map[string]*model.Entity, get func(*model.Enti
 		if l.Named {
 			out.Named = lower(l.Owner.Name + "-id")
 			for _, ch := range l.Checks {
-				out.Checks = append(out.Checks, build(e, ch, false))
+				one := build(e, ch, false)
+				called(one.Allow, "owner", out.Current)
+				out.Checks = append(out.Checks, one)
 			}
 		}
 		if l.Through != nil {

@@ -10,6 +10,7 @@ import (
 // member is one question to a many-to-many table: is this pair there?
 type member struct {
 	Method, Query string
+	Anyone        bool // asks about every member, not one
 }
 
 // join pairs a new record with the signed-in one.
@@ -38,9 +39,16 @@ func holds(m *model.Model, s *model.Membership, group *store) string {
 	method := exported(other) + "Has" + exported(s.Field)
 	table, _, _ := pairTable(m, s.Pair)
 	column := ident(s.Field)
+	if s.Nobody {
+		method = "Any" + method
+		group.Members = append(group.Members, member{method, fmt.Sprintf(
+			"SELECT EXISTS (SELECT 1 FROM %s WHERE %s_id = $1 AND %s IS NOT NULL AND ($2 = '' OR %s::text = $2))",
+			table, snake(s.Group), column, column), true})
+		return method
+	}
 	group.Members = append(group.Members, member{method, fmt.Sprintf(
 		"SELECT EXISTS (SELECT 1 FROM %s WHERE %s_id = $1 AND %s_id = $2 AND %s IS NOT NULL AND ($3 = '' OR %s::text = $3))",
-		table, snake(s.Group), snake(other), column, column)})
+		table, snake(s.Group), snake(other), column, column), false})
 	return method
 }
 
@@ -67,7 +75,7 @@ func joins(m *model.Model, j model.Join, e *model.Entity, owner *store) add {
 var memberSource = replaceTildes(`
 {{define "member-contracts"}}
 {{- range .Members}}
-	{{.Method}}(ctx context.Context, id, member int64, value string) (bool, error)
+	{{.Method}}(ctx context.Context, id{{if not .Anyone}}, member{{end}} int64, value string) (bool, error)
 {{- end}}
 {{- range .Joins}}
 	{{.Method}}(ctx context.Context, id, member int64) error
@@ -75,10 +83,10 @@ var memberSource = replaceTildes(`
 
 {{define "member-queries"}}
 {{- range .Members}}
-// {{.Method}} reports whether the pair is there. An empty value accepts any.
-func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id, member int64, value string) (bool, error) {
+// {{.Method}} reports whether {{if .Anyone}}any pair{{else}}the pair{{end}} is there. An empty value accepts any.
+func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, id{{if not .Anyone}}, member{{end}} int64, value string) (bool, error) {
 	var found bool
-	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, id, member, value).Scan(&found)
+	err := conn(ctx, s.db).QueryRow(ctx, ~{{.Query}}~, id{{if not .Anyone}}, member{{end}}, value).Scan(&found)
 	return found, err
 }
 {{end}}

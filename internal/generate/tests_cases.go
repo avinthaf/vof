@@ -27,16 +27,8 @@ func (s *scene) meet(c *model.Check, record *obj, body map[string]string, pass b
 	}
 	switch {
 	case c.Member != nil:
-		// The request names the group. Passing needs the caller paired with it.
-		group := record.links[c.Named.Name]
-		if group == nil {
-			group = s.new(c.Named.Target)
-			record.links[c.Named.Name] = group
-		}
-		body[sentKey(*c.Named)] = s.ref(group)
-		if pass {
-			s.pair(c.Member, group, me)
-		}
+		// The request names the group. Passing needs one of the options.
+		s.meetAs(c, s.named(c, record, body), pass)
 		return true
 	case c.Sent != nil:
 		want := mine()
@@ -228,6 +220,11 @@ func (w *writer) arrange(s *scene, c *model.Create, fail int) (*obj, map[string]
 	body := map[string]string{}
 	record := &obj{entity: c.Entity, links: map[string]*obj{}, fields: map[string]string{}}
 	for i, check := range c.Checks {
+		// Checks after the failing one are never reached, so they pair nobody.
+		if fail >= 0 && i > fail && check.Member != nil {
+			s.named(check, record, body)
+			continue
+		}
 		if !s.meet(check, record, body, i != fail) {
 			return nil, nil, false
 		}
@@ -378,6 +375,17 @@ func (w *writer) create(c *model.Create) {
 
 	for i, check := range c.Checks {
 		if check.Member != nil {
+			for j := range check.Or {
+				s := w.scene()
+				s.choose[check] = j + 1
+				_, body, ok := w.arrange(s, c, -1)
+				if !ok {
+					w.cannot(key("or", i, j+1), "no setup reaches it")
+					continue
+				}
+				s.add("%s.expect(201)", call(body))
+				w.test(s, name+"_"+optionName(check.Any()[j+1]), "This way of passing works too.", who == "me", key("or", i, j+1))
+			}
 			w.outsiders(check, name, key, i, func() (*scene, *obj, string, bool) {
 				s := w.scene()
 				record, body, ok := w.arrange(s, c, i)
@@ -1003,7 +1011,7 @@ func (w *writer) list(l *model.List) {
 			group = s.new(l.Owner.Target)
 			owner = group
 			for _, c := range l.Checks {
-				s.pair(c.Member, group, s.me)
+				s.meetAs(c, group, true)
 			}
 		case l.Through != nil:
 			owner = s.new(l.Through.Target)
@@ -1052,9 +1060,24 @@ func (w *writer) list(l *model.List) {
 
 	if l.Named {
 		for i, check := range l.Checks {
-			w.outsiders(check, name, with, i, func() (*scene, *obj, string, bool) {
+			// Only the checks before this one need to pass.
+			reach := func() *scene {
 				s := w.scene()
 				group = s.new(l.Owner.Target)
+				for _, before := range l.Checks[:i] {
+					s.meetAs(before, group, true)
+				}
+				return s
+			}
+			for j := range check.Or {
+				s := reach()
+				s.choose[check] = j + 1
+				s.meetAs(check, group, true)
+				s.add("a.call(me, \"GET\", %s, nil).expect(200)", to(s, ""))
+				w.test(s, name+"_"+optionName(check.Any()[j+1]), "This way of passing works too.", true, with("or", i, j+1))
+			}
+			w.outsiders(check, name, with, i, func() (*scene, *obj, string, bool) {
+				s := reach()
 				return s, group, fmt.Sprintf("a.call(me, \"GET\", %s, nil)", to(s, "")), true
 			})
 		}

@@ -123,7 +123,8 @@ type Check struct {
 	Theirs Reference // the sent record's link to the same entity
 	// The "has <field> in" form: the caller must be paired with a named record.
 	Member  *Membership
-	Named   *Link // the sent link that names the record, or nil for a list
+	Or      []*Membership // any of these passes too
+	Named   *Link         // the sent link that names the record, or nil for a list
 	Message []Part
 	Line    int
 }
@@ -651,21 +652,45 @@ func (m *Model) membership(check parser.Check) (*Membership, error) {
 	switch {
 	case m.SignIn == nil:
 		return nil, errors.New(`"current" needs an entity that authenticates`)
-	case check.Current != m.SignIn.Name:
+	case !check.Nobody && check.Current != m.SignIn.Name:
 		return nil, fmt.Errorf("write \"current entity.%s has %s in ...\"", m.SignIn.Name, check.Field)
 	}
 	pair := m.pairing(check.Current, check.Target)
 	if pair == nil {
 		return nil, fmt.Errorf("entity.%s and entity.%s need \"many\" of each other", check.Current, check.Target)
 	}
-	out := &Membership{Pair: *pair, Group: check.Target, Field: check.Field, Value: check.Value}
+	out := &Membership{Pair: *pair, Group: check.Target, Field: check.Field, Value: check.Value, Nobody: check.Nobody}
 	return out, out.valid()
+}
+
+// memberships reads a check and each "or" after it.
+// They must all be about the same record.
+func (m *Model) memberships(out *Check, check parser.Check) error {
+	for i, c := range append([]parser.Check{check}, check.Or...) {
+		if c.Target != check.Target {
+			return fmt.Errorf("checks joined by \"or\" must all be in entity.%s", check.Target)
+		}
+		member, err := m.membership(c)
+		if err != nil {
+			return err
+		}
+		if i == 0 {
+			out.Member = member
+		} else {
+			out.Or = append(out.Or, member)
+		}
+	}
+	return nil
+}
+
+// Any lists the memberships a check accepts.
+func (c *Check) Any() []*Membership {
+	return append([]*Membership{c.Member}, c.Or...)
 }
 
 // memberCheck fills a membership check for a request that creates something.
 func (m *Model) memberCheck(out *Check, check parser.Check, c *Create) error {
-	member, err := m.membership(check)
-	if err != nil {
+	if err := m.memberships(out, check); err != nil {
 		return err
 	}
 	var named []int
@@ -680,7 +705,8 @@ func (m *Model) memberCheck(out *Check, check parser.Check, c *Create) error {
 	if l := c.References[named[0]]; l.Optional || l.Skippable {
 		return fmt.Errorf("the link to entity.%s must be required for this check", check.Target)
 	}
-	out.Member, out.Named = member, &c.References[named[0]]
+	out.Named = &c.References[named[0]]
+	var err error
 	out.Message, err = m.message(check.Message)
 	return err
 }

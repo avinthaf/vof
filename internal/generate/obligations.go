@@ -153,8 +153,11 @@ func obligations(m *model.Model) *ledger {
 		for i, check := range c.Checks {
 			l.need(id("create", n, "check", i), at(c.Path, check.Line), "%s: this check refuses with its message", n)
 			if check.Member != nil {
-				if _, ok := otherValue(check.Member); ok {
-					l.need(id("create", n, "wrong", i), at(c.Path, check.Line), "%s: only %q passes", n, check.Member.Value)
+				if _, ok := otherValue(check); ok {
+					l.need(id("create", n, "wrong", i), at(c.Path, check.Line), "%s: the wrong %s is refused", n, check.Member.Field)
+				}
+				for j := range check.Or {
+					l.need(id("create", n, "or", i, j+1), at(c.Path, check.Line), "%s: each side of \"or\" passes", n)
 				}
 			}
 		}
@@ -309,8 +312,11 @@ func obligations(m *model.Model) *ledger {
 		}
 		for i, check := range list.Checks {
 			l.need(id("list", n, "check", i), at(list.Path, check.Line), "%s: this check refuses with its message", n)
-			if _, ok := otherValue(check.Member); ok {
-				l.need(id("list", n, "wrong", i), at(list.Path, check.Line), "%s: only %q passes", n, check.Member.Value)
+			if _, ok := otherValue(check); ok {
+				l.need(id("list", n, "wrong", i), at(list.Path, check.Line), "%s: the wrong %s is refused", n, check.Member.Field)
+			}
+			for j := range check.Or {
+				l.need(id("list", n, "or", i, j+1), at(list.Path, check.Line), "%s: each side of \"or\" passes", n)
 			}
 		}
 		or := func(line int) string {

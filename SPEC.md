@@ -14,6 +14,7 @@ Items marked **(proposed)** are not agreed yet.
 - The same input always produces the same output. No AI runs during a build.
 - The compiler is opinionated. Config files will later override its choices.
 - An unknown sentence is an error. The compiler never guesses its meaning.
+- Say what must be true, not which steps to take. Declarations don't nest.
 
 ## 2. Files
 
@@ -27,6 +28,16 @@ An entity file defines only the entity in its name. `user.entity.vf` defines `en
 Names use lowercase words joined by hyphens, such as `create-team`.
 
 A line starting with `#` is a comment **(proposed)**.
+
+For several lines, open with `/*` and close with `*/`:
+
+```
+/*
+create one entity.task with title
+*/
+```
+
+`/*` must start its line, and `*/` must end its line. Blocks don't nest.
 
 ## 3. Keywords
 
@@ -281,6 +292,21 @@ The first lets admins through. The second lets any member through.
 
 A refusal returns `403 Forbidden`. It works for `create` and `get`, not yet `update` or `delete`.
 
+#### Either of two
+
+```
+check current entity.user has role "admin" in entity.board
+    or no entity.user has role "admin" in entity.board
+```
+
+`or` passes when either side does. Indent it, or keep it on one line.
+
+`no entity.user has role "admin"` passes while the board has no admin.
+
+It says nothing about the caller. Add a membership check, or anyone signed in passes.
+
+`or` only joins membership checks about the same record, for now.
+
 #### Rules on membership
 
 ```
@@ -438,6 +464,7 @@ A scenario says what one request does. Its lines run from top to bottom.
 ```
 check[(<name>)] current entity.<a> has [no | one] entity.<b>
 check[(<name>)] current entity.<a> has <field> ["<value>"] in entity.<b>
+check[(<name>)] no entity.<a> has <field> ["<value>"] in entity.<b>
 check[(<name>)] <link> belongs to current entity.<b>
 check[(<name>)] entity.<a> belongs to current entity.<b> [via entity.<a>.<link>]
 [then] create one entity.<a> [with <fields>]
@@ -487,6 +514,55 @@ Checks run from the top. The first failure stops the request **(proposed)**.
 `assignee belongs to current entity.team` compares two team links.
 
 It passes when the assignee's team is yours. It is skipped when no assignee is sent **(proposed)**.
+
+### No nested declarations
+
+A scenario states the conditions for success. It does not describe a decision path.
+
+So a `check` never holds another `check`, and an action is written once.
+
+Avoid this:
+
+```
+check no entity.user has role "admin" in entity.board
+    create one entity.task with title
+otherwise
+    check current entity.user has role "admin" in entity.board
+        create one entity.task with title
+```
+
+Write this instead:
+
+```
+check current entity.user has role "admin" in entity.board
+    or no entity.user has role "admin" in entity.board
+create one entity.task with title
+```
+
+#### How to flatten branches
+
+1. List every path on which the action happens.
+2. Join those paths with `or`, and write the action once.
+3. Drop conditions another path already covers.
+
+In step 3, "no admin, or has admin and I am one" shortens. It becomes "no admin, or I am one".
+
+That shortcut is the absorption law of Boolean algebra.
+
+#### Check for missing cases
+
+Draw a decision table with a row for each case:
+
+| Board has an admin? | You are | Allowed? |
+|---|---|---|
+| no | a member | yes |
+| no | an outsider | no |
+| yes | a member | no |
+| yes | an admin | yes |
+
+The outsider row is easy to miss. It needs its own `check` for membership.
+
+Each separate reason to refuse gets its own `check` and message.
 
 ### Messages
 

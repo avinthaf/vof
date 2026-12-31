@@ -137,11 +137,19 @@ type blocker struct{ Constraint, Message string }
 type assign struct{ Name, Value, Kind string }
 
 // check is one "if" in the service.
+// option is one way to pass a membership check.
+type option struct {
+	Dep, Holds, Value string
+	Not               bool
+	Call              string // set once the arguments are known
+}
+
 type check struct {
-	Record             string // the deleted record's getter
-	Self               bool   // the record must point at the signed-in one
-	Method, Dep, Fails string // the "has" form
-	Sent               string // the input compared by "belongs to"
+	Allow              []option // a membership check passes when any of these does
+	Record             string   // the deleted record's getter
+	Self               bool     // the record must point at the signed-in one
+	Method, Dep, Fails string   // the "has" form
+	Sent               string   // the input compared by "belongs to"
 	SentDep, SentOf    string
 	SentOptional       bool
 	Lookups            []lookup
@@ -313,8 +321,10 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		var one check
 		if ch.Member != nil {
 			group := byName[ch.Member.Group]
-			one.Holds, one.Value = holds(m, ch.Member, get(group)), ch.Member.Value
-			one.Dep = use(e, group)
+			for _, member := range ch.Any() {
+				one.Allow = append(one.Allow, option{Dep: use(e, group), Holds: holds(m, member, get(group)),
+					Value: member.Value, Not: member.Nobody})
+			}
 			if ch.Named != nil {
 				one.Group = exported(ch.Named.Name + "-id")
 			}
@@ -492,7 +502,9 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			// Lock the row only when this request goes on to change it.
 			changes := slices.ContainsFunc(c.Back, func(b model.Back) bool { return b.Reference.Name == ch.Mine.Name })
 			if ch.Member != nil {
-				out.Members = append(out.Members, build(e, ch, false))
+				one := build(e, ch, false)
+				called(one.Allow, "in."+one.Group, "in."+out.Current)
+				out.Members = append(out.Members, one)
 				continue
 			}
 			out.Checks = append(out.Checks, build(e, ch, changes))
@@ -873,3 +885,14 @@ var templates = template.Must(template.New("app").Parse(source + outboxSource + 
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }
+
+// called writes each option's call. Nobody-checks take no caller.
+func called(options []option, group, current string) {
+	for i, o := range options {
+		who := current + ", "
+		if o.Not {
+			who = ""
+		}
+		options[i].Call = fmt.Sprintf("s.%s.%s(ctx, %s, %s%q)", o.Dep, o.Holds, group, who, o.Value)
+	}
+}

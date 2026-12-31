@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"vof/internal/parser"
 )
 
 // ChangesFile holds your answers to risky changes.
@@ -38,12 +40,12 @@ var (
 	populateLine = regexp.MustCompile(`^populate (entity\.[a-z0-9.-]+)(?: with (?:\?|"([^"]*)"|([^" ?]+)))?$`)
 )
 
-// ParseChanges reads the changes file. A line starting with # is skipped.
+// ParseChanges reads the changes file. Comments are skipped.
 func ParseChanges(text string) ([]Answer, error) {
 	var out []Answer
-	for i, line := range strings.Split(text, "\n") {
+	for i, line := range strings.Split(parser.Uncomment(text), "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" {
 			continue
 		}
 		a := Answer{Line: i + 1}

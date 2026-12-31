@@ -530,16 +530,30 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 {{- end}}
 {{end}}
 {{- range .Create.Members}}
-	if held, err := s.{{.Dep}}.{{.Holds}}(ctx, in.{{.Group}}, in.{{$.Create.Current}}, {{printf "%q" .Value}}); err != nil {
-		return record, err
-	} else if !held {
+	{
+		held, err := {{(index .Allow 0).Call}}
+		if err != nil {
+			return record, err
+		}
+		allowed := {{if (index .Allow 0).Not}}!{{end}}held
+{{- range slice .Allow 1}}
+		if !allowed {
+			held, err = {{.Call}}
+			if err != nil {
+				return record, err
+			}
+			allowed = {{if .Not}}!{{end}}held
+		}
+{{- end}}
+		if !allowed {
 {{- range .Lookups}}
 		{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, in.{{$.Create.Current}})
 		if err != nil {
 			return record, err
 		}
 {{- end}}
-		return record, domain.Forbidden({{.Message}})
+			return record, domain.Forbidden({{.Message}})
+		}
 	}
 {{- end}}
 {{- template "invariants" .Create.Invariants}}

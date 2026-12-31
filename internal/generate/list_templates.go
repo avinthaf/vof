@@ -92,16 +92,30 @@ import (
 // {{.Method}} lists {{if .Named}}the records under the one the caller names{{else}}the caller's records{{end}}.
 func (s *{{$.Name}}Service) {{.Method}}(ctx context.Context, after *domain.Position, limit int{{if .Named}}, owner{{end}}, {{.Current}} int64) ([]domain.{{$.Name}}, *domain.Position, error) {
 {{- range .Checks}}
-	if held, err := s.{{.Dep}}.{{.Holds}}(ctx, owner, {{$.List.Current}}, {{printf "%q" .Value}}); err != nil {
-		return nil, nil, err
-	} else if !held {
+	{
+		held, err := {{(index .Allow 0).Call}}
+		if err != nil {
+			return nil, nil, err
+		}
+		allowed := {{if (index .Allow 0).Not}}!{{end}}held
+{{- range slice .Allow 1}}
+		if !allowed {
+			held, err = {{.Call}}
+			if err != nil {
+				return nil, nil, err
+			}
+			allowed = {{if .Not}}!{{end}}held
+		}
+{{- end}}
+		if !allowed {
 {{- range .Lookups}}
 		{{.Var}}, err := s.{{.Dep}}.{{.Method}}(ctx, {{$.List.Current}})
 		if err != nil {
 			return nil, nil, err
 		}
 {{- end}}
-		return nil, nil, domain.Forbidden({{.Message}})
+			return nil, nil, domain.Forbidden({{.Message}})
+		}
 	}
 {{- end}}
 {{- if .Named}}

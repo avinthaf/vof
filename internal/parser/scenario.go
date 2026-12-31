@@ -60,10 +60,12 @@ type Check struct {
 	Record  string // an existing record that "belongs to" someone
 	Via     string // which of the record's links to read
 	Target  string
-	Absent  bool   // true for "no"
-	Field   string // the membership form: what the caller must have
-	Value   string // empty when any value will do
-	Message string // from the matching "otherwise"
+	Absent  bool    // true for "no"
+	Field   string  // the membership form: what the caller must have
+	Value   string  // empty when any value will do
+	Nobody  bool    // "no entity.user has ...": nobody is paired that way
+	Or      []Check // other membership checks, any of which passes instead
+	Message string  // from the matching "otherwise"
 	Line    int
 }
 
@@ -294,53 +296,83 @@ func (p *sentence) step(s *Scenario, fails *[]failLine, first bool) error {
 }
 
 func (p *sentence) check(s *Scenario, name string, line int) error {
-	c := Check{Name: name, Line: line}
-	var err error
-	switch {
-	case p.accept("current"):
-		if c.Current, err = p.entity(); err != nil {
+	c, err := p.condition()
+	if err != nil {
+		return err
+	}
+	c.Name, c.Line = name, line
+	for p.accept("or") {
+		other, err := p.condition()
+		if err != nil {
 			return err
 		}
+		if c.Field == "" || other.Field == "" {
+			return p.fail(`"or" only joins "has <field> in" checks so far`)
+		}
+		other.Line = line
+		c.Or = append(c.Or, other)
+	}
+	s.Checks = append(s.Checks, c)
+	return p.end()
+}
+
+// condition reads what one check asks.
+func (p *sentence) condition() (c Check, err error) {
+	switch {
+	case p.accept("no"):
+		c.Nobody = true
+		if c.Current, err = p.entity(); err != nil {
+			return c, err
+		}
+		if err = p.expect("has"); err != nil {
+			return c, err
+		}
+		if c.Field, c.Value, err = p.holding(); err != nil {
+			return c, err
+		}
+	case p.accept("current"):
+		if c.Current, err = p.entity(); err != nil {
+			return c, err
+		}
 		if err := p.expect("has"); err != nil {
-			return err
+			return c, err
 		}
 		c.Absent = p.accept("no")
 		if !c.Absent && !p.accept("one") {
 			if c.Field, c.Value, err = p.holding(); err != nil {
-				return err
+				return c, err
 			}
 		}
 	default:
 		if strings.HasPrefix(p.peek(), "entity.") {
 			if c.Record, err = p.entity(); err != nil {
-				return err
+				return c, err
 			}
 		} else {
 			c.Link = p.peek()
 			if !namePattern.MatchString(c.Link) {
-				return p.fail(`expected "current", a link name or entity.<name>`)
+				return c, p.fail(`expected "current", a link name or entity.<name>`)
 			}
 			p.pos++
 		}
 		for _, word := range []string{"belongs", "to", "current"} {
 			if err := p.expect(word); err != nil {
-				return err
+				return c, err
 			}
 		}
 	}
 	if c.Target, err = p.entity(); err != nil {
-		return err
+		return c, err
 	}
 	if c.Record != "" && p.accept("via") {
 		rest, ok := strings.CutPrefix(p.peek(), "entity."+c.Record+".")
 		if !ok || !namePattern.MatchString(rest) {
-			return p.fail("expected entity." + c.Record + ".<link>")
+			return c, p.fail("expected entity." + c.Record + ".<link>")
 		}
 		c.Via = rest
 		p.pos++
 	}
-	s.Checks = append(s.Checks, c)
-	return p.end()
+	return c, nil
 }
 
 // update reads: update entity.a [with <name>, ...]

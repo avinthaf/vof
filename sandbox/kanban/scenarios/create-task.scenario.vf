@@ -1,16 +1,42 @@
-# Compiler knows to look for a junction table with this syntax
-check(CHECK-001) current entity.user has role "admin" in entity.board
-create one entity.task with 
-    title, 
+check(CHECK-001) current entity.user has role in entity.board
+check(CHECK-002) current entity.user has role "admin" in entity.board
+    or no entity.user has role "admin" in entity.board
+create one entity.task with
+    title,
     description?,
-    status?
-    assignee?
-    priority?
-    estimate?
-    due-date?
+    status?,
+    assignee?,
+    priority?,
+    estimate?,
+    due-date?,
     board
 then link entity.task to current entity.user via entity.task.reporter
-otherwise(CHECK-001) fail with "You need to be an admin to create a task"
+otherwise(CHECK-001) fail with "You are not a member of this board."
+otherwise(CHECK-002) fail with "You need to be an admin to create a task"
+
+/*
+(FUNC-CREATE-TASK)
+    create one entity.task with 
+        title, 
+        description?,
+        status?
+        assignee?
+        priority?
+        estimate?
+        due-date?
+        board
+    then link entity.task to current entity.user via entity.task.reporter
+    end
+
+
+# Compiler knows to look for a junction table with this syntax
+check(CHECK-001) no entity.user has role "admin" in entity.board
+(FUNC-CREATE-TASK)
+otherwise(CHECK-001) 
+    check(CHECK-002) current entity.user has role "admin" in entity.board
+    (FUNC-CREATE-TASK)
+    otherwise(CHECK-002) fail with "You need to be an admin to create a task"
+*/
 
 # explicit names for checks for readability should be allowed
 # belongs to suggests a left -> right relationship with the foreign key residing as a field of left entity

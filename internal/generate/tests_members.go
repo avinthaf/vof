@@ -11,6 +11,42 @@ import (
 	"vof/internal/parser"
 )
 
+// named is the record a membership check is about. The request sends it.
+func (s *scene) named(c *model.Check, record *obj, body map[string]string) *obj {
+	group := record.links[c.Named.Name]
+	if group == nil {
+		group = s.new(c.Named.Target)
+		record.links[c.Named.Name] = group
+	}
+	body[sentKey(*c.Named)] = s.ref(group)
+	return group
+}
+
+// meetAs pairs people so the check passes, or fails.
+func (s *scene) meetAs(c *model.Check, group *obj, pass bool) {
+	switch {
+	case pass:
+		if m := c.Any()[s.choose[c]]; !m.Nobody {
+			s.pair(m, group, s.me)
+		}
+	default:
+		// "Nobody has it" fails once somebody does.
+		for _, m := range c.Any() {
+			if m.Nobody {
+				s.pair(m, group, s.new(m.Other()))
+			}
+		}
+	}
+}
+
+// optionName names a test after one way of passing.
+func optionName(m *model.Membership) string {
+	if m.Nobody {
+		return "No" + exported(m.Value) + "In" + exported(m.Group)
+	}
+	return "As" + exported(m.Value) + "Of" + exported(m.Group)
+}
+
 // paired is one row a test puts in a many-to-many table.
 type paired struct {
 	link   model.ManyToMany
@@ -55,20 +91,28 @@ func pairValues(link model.ManyToMany) map[string]string {
 	return out
 }
 
-// otherValue is a value of the field that the check does not accept.
-func otherValue(m *model.Membership) (string, bool) {
-	if m.Value == "" {
-		return "", false
+// otherValue is a value of the field that no option accepts from the caller.
+func otherValue(c *model.Check) (string, bool) {
+	var field string
+	var wanted []string
+	for _, m := range c.Any() {
+		if m.Nobody {
+			continue
+		}
+		if m.Value == "" {
+			return "", false
+		}
+		field, wanted = m.Field, append(wanted, m.Value)
 	}
-	for _, f := range m.Pair.Fields {
-		if f.Name != m.Field {
+	for _, f := range c.Member.Pair.Fields {
+		if f.Name != field {
 			continue
 		}
 		if f.Type == "text" {
-			return strconv.Quote("x" + m.Value[:len(m.Value)-1]), true
+			return strconv.Quote("x" + wanted[0][:len(wanted[0])-1]), true
 		}
 		for _, v := range f.Values {
-			if v != m.Value {
+			if !slices.Contains(wanted, v) {
 				return strconv.Quote(v), true
 			}
 		}
@@ -110,24 +154,49 @@ func pairIs(m *model.Model, e *model.Entity, j model.Join, record, me string) st
 }
 
 // outsiders writes the refusals of one membership check.
-// The "arrange" function sets up everything but the pair, and returns the group.
+// The "arrange" function reaches the check, and returns the group.
 func (w *writer) outsiders(c *model.Check, name string, key func(...any) string, i int,
 	arrange func() (*scene, *obj, string, bool)) {
 	group := exported(c.Member.Group)
-	try := func(test, comment, wrong, proof string) {
+	var own *model.Membership // the first option about the caller
+	for _, m := range c.Any() {
+		if !m.Nobody {
+			own = m
+			break
+		}
+	}
+	try := func(test, comment, wrong string, proofs ...string) {
 		s, record, call, ok := arrange()
 		if !ok {
-			w.cannot(proof, "it cannot fail on its own")
+			for _, proof := range proofs {
+				w.cannot(proof, "it cannot fail on its own")
+			}
 			return
 		}
+		s.meetAs(c, record, false)
 		if wrong != "" {
-			s.pair(c.Member, record, s.me).values[ident(c.Member.Field)] = wrong
+			s.pair(own, record, s.me).values[ident(own.Field)] = wrong
 		}
 		s.add("%s.%s", call, w.refused(s, c, "403"))
-		w.test(s, name+"_"+test, comment, true, proof)
+		w.test(s, name+"_"+test, comment, true, proofs...)
 	}
-	try("NotIn"+group, "A caller who is not in it is refused.", "", key("check", i))
-	if wrong, ok := otherValue(c.Member); ok {
-		try("Not"+exported(c.Member.Value)+"Of"+group, "Being in it is not enough.", wrong, key("wrong", i))
+	if own == nil {
+		try(exported(c.Member.Value)+"AlreadyIn"+group, "Someone has it, so this is refused.", "", key("check", i))
+		return
+	}
+	// An earlier check may already put the caller in the group.
+	inside := false
+	if s, record, _, ok := arrange(); ok {
+		inside = s.paired(record, s.me) != nil || s.paired(s.me, record) != nil
+	}
+	if !inside {
+		try("NotIn"+group, "A caller who is not in it is refused.", "", key("check", i))
+	}
+	if wrong, ok := otherValue(c); ok {
+		proofs := []string{key("wrong", i)}
+		if inside {
+			proofs = append(proofs, key("check", i))
+		}
+		try("Not"+exported(own.Value)+"Of"+group, "Being in it is not enough.", wrong, proofs...)
 	}
 }

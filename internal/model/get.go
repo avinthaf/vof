@@ -87,8 +87,8 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 			fail(check.Line, "a list can only check \"current entity.%s has <field> in entity.%s\" yet", m.SignIn.Name, g.Owner)
 			return
 		}
-		member, err := m.membership(check)
-		if err != nil {
+		one := &Check{Line: check.Line}
+		if err := m.memberships(one, check); err != nil {
 			fail(check.Line, "%v", err)
 			return
 		}
@@ -97,7 +97,8 @@ func (m *Model) addList(s *parser.Scenario, listed map[string]string, fail func(
 			fail(check.Line, "%v", err)
 			return
 		}
-		l.Checks = append(l.Checks, &Check{Member: member, Message: message, Line: check.Line})
+		one.Message = message
+		l.Checks = append(l.Checks, one)
 	}
 	if l.Named && len(l.Checks) == 0 {
 		m.Warnings = append(m.Warnings, fmt.Sprintf("%s:%d: nothing is checked, so anyone can list the %s of any %s",

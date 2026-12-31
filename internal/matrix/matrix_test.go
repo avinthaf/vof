@@ -262,8 +262,9 @@ func bump(pattern string, by int) func(string) (string, bool) {
 }
 
 var changes = []change{
-	{kind: "any role passes", file: "create-job.scenario.vf", edit: swap(`has role "admin"`, "has role")},
-	{kind: "no membership check", file: "create-job.scenario.vf", edit: swap(`(?s)^check [^\n]*\n(.*)otherwise [^\n]*\n`, "$1")},
+	{kind: "any role passes", file: "create-job.scenario.vf", edit: swap(`(current entity.user has role) "admin"`, "$1")},
+	{kind: "no other way in", file: "create-job.scenario.vf", edit: swap(` or no [^\n]*`, "")},
+	{kind: "no membership check", file: "create-job.scenario.vf", edit: swap(`(?s)^check [^\n]*\ncheck [^\n]*\n(.*)otherwise [^\n]*\notherwise [^\n]*\n`, "$1")},
 	{kind: "creator gets no role", file: "create-club.scenario.vf", edit: swap(` with role "admin"`, "")},
 	{kind: "creator does not join", file: "create-club.scenario.vf", edit: swap(`then link [^\n]*\n`, "")},
 	{kind: "list wants admins", file: "view-jobs.scenario.vf", edit: swap(`has role`, `has role "admin"`)},
