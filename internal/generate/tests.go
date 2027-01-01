@@ -87,6 +87,27 @@ func set(o *obj, link string, to *obj) bool {
 
 // keep fills links so the entity's rules hold.
 func (s *scene) keep(o *obj) bool {
+	for _, g := range s.w.m.Guards {
+		if g.Same == nil || g.Entity != o.entity {
+			continue
+		}
+		for _, r := range model.SelfLinks(o.entity) {
+			theirs := o.links[r.Name]
+			if theirs == nil {
+				continue
+			}
+			shared := o.links[g.Same.Name]
+			if shared == nil {
+				if shared = theirs.links[g.Same.Name]; shared == nil {
+					shared = s.new(g.Same.Target)
+				}
+				o.links[g.Same.Name] = shared
+			}
+			if !set(theirs, g.Same.Name, shared) {
+				return false
+			}
+		}
+	}
 	for _, r := range o.entity.Rules {
 		theirs := o.links[r.Link.Name]
 		if theirs == nil {
@@ -513,6 +534,12 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 			return err
 		}
 	}
+	for _, e := range m.Entities {
+		w.links(e)
+		if err := done(e.Name + "-links"); err != nil {
+			return err
+		}
+	}
 	for _, k := range m.Keeps {
 		w.keeps(k)
 		if err := done(keepName(k)); err != nil {
@@ -541,7 +568,9 @@ func tests(m *model.Model, module string, files map[string][]byte) error {
 		Factories                         []string
 		Pairs                             bool
 		Keeps                             bool
-	}{Module: module, Pairs: len(m.ManyToMany) > 0, Keeps: len(m.Keeps) > 0}
+	}{Module: module, Pairs: len(m.ManyToMany) > 0, Keeps: len(m.Keeps) > 0 || slices.ContainsFunc(m.Entities, func(e *model.Entity) bool {
+		return len(model.SelfLinks(e)) > 0 || m.SelfPairs(e) != nil
+	})}
 	if e := m.SignIn; e != nil {
 		data.SignIn, data.Field, data.Table, data.Key = words(e.Name), ident(e.SignIn), ident(e.Plural), lower(e.SignIn)
 	}

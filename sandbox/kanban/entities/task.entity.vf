@@ -8,9 +8,13 @@ one entity.task has
     one entity.board
 one entity.task may have 
     description,
+    one entity.task with fieldname parent on delete clear,
     one entity.user with fieldname assignee,
     estimate as time-dd:hh:mm,
     due-date as date
+one entity.task may have many entity.tasks
+    with relationship as enums "blocks", "relates-to"(both ways)
+
 
 (RULE-001)
 # compiler will reference rule as TASK ENTITY RULE-001 when linter highlighting or throwing an error
@@ -18,9 +22,21 @@ one entity.task may have
 check assignee has role in the entity.board
 otherwise fail with "Assignee does not belong to this task's board."
 
+(RULE-002)
+check parent never loops
+otherwise fail with "A task cannot be its own ancestor."
+
+(RULE-003)
+check relationship "blocks" never loops
+otherwise fail with "Tasks cannot block each other."
+
+(RULE-004)
+check linked entity.task has the same entity.board
+otherwise fail with "Linked tasks must be on the same board."
+
 log entity.task creation
 log entity.task updates in
-    title, status, priority, assignee, estimate, due-date
+    title, status, priority, assignee, estimate, due-date, parent, relationship
 log entity.task deletion
 
 # compiler will create a task-log table

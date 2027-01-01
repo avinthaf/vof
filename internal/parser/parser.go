@@ -170,12 +170,28 @@ func (p *sentence) ruleCheck() error {
 	if strings.HasPrefix(p.peek(), "entity.") {
 		return p.keepRule(r)
 	}
+	if p.accept("linked") {
+		return p.sameRule(r)
+	}
 	r.Link = p.peek()
 	if !namePattern.MatchString(r.Link) || slices.Contains(reserved, r.Link) {
 		return p.fail("expected a link name")
 	}
 	p.pos++
 	var err error
+	if value, ok := p.quoted(); ok {
+		r.Value = value
+		if err := p.expect("never"); err != nil {
+			return err
+		}
+	}
+	if r.Value != "" || p.accept("never") {
+		if err := p.expect("loops"); err != nil {
+			return err
+		}
+		r.Loops = true
+		return p.ruleBody(r)
+	}
 	if p.accept("has") {
 		if r.Field, r.Value, err = p.holding(); err != nil {
 			return err
@@ -193,11 +209,33 @@ func (p *sentence) ruleCheck() error {
 	if r.Other, err = p.entity(); err != nil {
 		return err
 	}
+	return p.ruleBody(r)
+}
+
+// ruleBody holds a finished "check" until its "otherwise" arrives.
+func (p *sentence) ruleBody(r *Rule) error {
 	p.rule.check, p.rule.line = r, r.Line
 	if p.peek() == "otherwise" {
 		return p.ruleOtherwise()
 	}
 	return p.end()
+}
+
+// sameRule reads: linked entity.a has the same entity.b
+func (p *sentence) sameRule(r *Rule) (err error) {
+	r.Linked = true
+	if r.Member, err = p.entity(); err != nil {
+		return err
+	}
+	for _, word := range []string{"has", "the", "same"} {
+		if err := p.expect(word); err != nil {
+			return err
+		}
+	}
+	if r.Other, err = p.entity(); err != nil {
+		return err
+	}
+	return p.ruleBody(r)
 }
 
 // keepRule reads: entity.a keeps at least one entity.b with <field> "value"
@@ -526,6 +564,9 @@ func (p *sentence) values(f *Field) error {
 			return p.fail("this value is listed twice")
 		}
 		f.Values = append(f.Values, value)
+		if p.accept("(both", "ways)") {
+			f.BothWays = append(f.BothWays, value)
+		}
 		// A comma before anything else ends the field.
 		more := p.pos+1 < len(p.tokens) && p.tokens[p.pos].text == "," &&
 			strings.HasPrefix(p.tokens[p.pos+1].text, `"`)

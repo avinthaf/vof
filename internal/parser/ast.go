@@ -39,8 +39,13 @@ type Rule struct {
 	Value string // empty when any value will do
 	// Group and Member are set for "entity.a keeps at least one entity.b".
 	Group, Member string
-	Message       string
-	Line          int
+	// Loops is set for "<link> never loops". Value then names a pair value.
+	Loops bool
+	// Linked is set for "linked entity.a has the same entity.b".
+	// Member holds a, and Other holds b.
+	Linked  bool
+	Message string
+	Line    int
 }
 
 // Field is one value an entity holds.
@@ -52,6 +57,7 @@ type Field struct {
 	AtLeast  *int
 	AtMost   *int
 	Values   []string // the choices of an enum
+	BothWays []string // choices that read the same from either end
 	Default  *string
 	Line     int
 }

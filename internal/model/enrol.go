@@ -87,10 +87,6 @@ func (m *Model) addEnrolment(s *parser.Scenario, fail func(int, string, ...any))
 			return
 		}
 	}
-	if slices.ContainsFunc(me.Log, func(l Logged) bool { return l.Name == set.Field || l.Name == path.Name }) {
-		fail(set.Line, "this keeps a history, which is not recorded here yet")
-		return
-	}
 
 	// The caller's checks so far, which later ones may rely on.
 	before := &Create{Entity: me}

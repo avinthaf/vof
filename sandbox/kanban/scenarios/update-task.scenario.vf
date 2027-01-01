@@ -1,12 +1,14 @@
 (SCENARIO-001)
 check entity.task belongs to current entity.user via entity.task.reporter
-update entity.task with title, description, status, priority, reporter, assignee, estimate, due-date
+update entity.task with title, description, status, priority, reporter, assignee, estimate, due-date, parent
+then link entity.task to other entity.task with relationship new-relationship?
 otherwise fail with "You do not have permission to update this task."
 
 
 (SCENARIO-002)
 check entity.task belongs to current entity.user via entity.task.assignee
-update entity.task with title, description, status, estimate, due-date
+update entity.task with title, description, status, estimate, due-date, parent
+then link entity.task to other entity.task with relationship new-relationship?
 otherwise fail with "You do not have permission to update these fields."
 
 

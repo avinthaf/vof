@@ -8,6 +8,9 @@ one entity.team has many entity.users
 # it should figure out that the reference is in this direction only: user.team_id -> team.id
 
 (RULE-001)
+# Compiler takes 'keeps' to mean that it can never go to 0
+# At the same time it allows starting from zero. 
+# This helps in situations where backwards compatibility is needed
 check entity.team keeps at least one entity.user with team-role "admin"
 otherwise fail with "Team must have at least one admin"
 
@@ -17,3 +20,4 @@ check current entity.user has one entity.team
 (CHECK-TEAM-ADMIN)
 check current entity.user has team-role "admin" in entity.team
     or no entity.user has team-role "admin" in entity.team
+

@@ -250,7 +250,54 @@ Either entity can state the relationship. The compiler merges both sides.
 | B has or may have many A, with nothing on A | optional foreign key on A, with a warning **(proposed)** |
 | A and B each have or may have many of the other | many-to-many |
 
-Version 0.1 rejects one-to-one and self-referencing relationships **(proposed)**.
+Version 0.1 rejects one-to-one relationships **(proposed)**.
+
+### Links to the same kind
+
+An entity may link to itself, once or many times.
+
+```
+one entity.task may have one entity.task with fieldname parent on delete clear
+one entity.task may have many entity.tasks
+    with relationship as enums "blocks", "relates-to"(both ways)
+```
+
+A link to itself must say `may have`. The first record has nothing to link to.
+
+`many` is stated once. It builds a `tasks_tasks` table with `task_id` and `other_task_id`.
+
+"A blocks B" stores A as `task_id` and B as `other_task_id`.
+
+`(both ways)` follows a value that reads the same from either end. Two records then hold it once.
+
+It also stops a one-way value pointing back along that pair.
+
+A record can never link to itself. The database refuses it with `409`.
+
+A one-valued link can go after `with` in a scenario, such as `parent?`.
+
+#### Linking two of one kind
+
+```
+create one entity.task with title, board, parent?
+then link entity.task to other entity.task with relationship new-relationship?
+```
+
+`other` is the record the caller names. The request sends `otherTaskId` and `newRelationship`.
+
+Swap the sides for the reverse: `link other entity.task to entity.task`.
+
+`?` lets the caller leave the link out. The two keys then go together, or the request is `400`.
+
+The line works after `create` and after `update`. An update line always needs the `?`.
+
+Only the update blocks that write the line can link. Every block must write the same line.
+
+Linking the same pair again changes its value. A `(both ways)` pair is found from either end.
+
+The caller may name any record. Add a rule, such as "same board", to limit which ones.
+
+A file with only this line is not supported yet. Neither is `unlink`.
 
 ### Many-to-many links
 
@@ -632,6 +679,33 @@ A team with no admin is left alone. The rule starts once it has one.
 
 A database trigger keeps it, so no request can get around it.
 
+#### No loops
+
+```
+check parent never loops
+otherwise fail with "A task cannot be its own ancestor."
+
+check relationship "blocks" never loops
+otherwise fail with "Tasks cannot block each other."
+```
+
+The first names a link to the same kind. The second names one value of the `many` link.
+
+A value marked `(both ways)` cannot be used here, since it always loops.
+
+#### Linked records stay alike
+
+```
+check linked entity.task has the same entity.board
+otherwise fail with "Linked tasks must be on the same board."
+```
+
+`linked entity.task` is any task connected to this one, by any link.
+
+A link added later is covered without changing the rule.
+
+Moving a linked record is refused too. Database triggers keep both of these rules.
+
 #### Rule names
 
 `(RULE-001)` goes on its own line, above the `check`. It names the `check` and `otherwise` pair.
@@ -949,20 +1023,33 @@ You don't write an entity file for it.
 
 A name comes from `name`, else `title`, else the sign-in field.
 
+A `with` value of a link to the same kind can be listed too, such as `relationship`.
+
+Both records keep the line. The far end of a one-way value reads `incoming relationship`.
+
+Adding, changing and removing the link are each kept, with the other record's name.
+
 #### Guarantees
 
-The line is saved in the same transaction as the change. Neither happens without the other.
+A database trigger writes each line. Every change is recorded, however it is made.
+
+That covers `update`, `then update`, `link`, `on delete` and `when` files. New kinds of request need nothing extra.
+
+The line is saved with the change. Neither happens without the other.
 
 History stays when records or people are deleted. So it has no foreign keys.
 
-A logged action always needs a signed-in caller.
+The app tells the database who is signed in, on every query.
+
+A change with nobody signed in has no actor. Sign-up and `when` files are examples.
+
+Changes made straight in the database are recorded too, with no actor.
 
 #### Not supported yet
 
-- Logging the creation of accounts, or of records a `when` file creates.
 - Reading history through a scenario.
 - Removing old history.
-- Changes made by `link`, or by another record's `on delete`. `voc` refuses these.
+- Logging pairs between two kinds, such as a user's role on a board.
 
 ### Generated tests
 

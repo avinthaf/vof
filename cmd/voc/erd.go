@@ -203,6 +203,22 @@ func drawing(m *model.Model) diagram {
 		}
 		out.Tables = append(out.Tables, t)
 	}
+	// Pairs of one kind get their own table, with an end for each column.
+	for _, pair := range m.Selves {
+		name := plural[pair.A] + " + " + plural[pair.A]
+		t := diagramTable{ID: pair.A + "+" + pair.A, Title: name, Junction: true}
+		about := []string{fmt.Sprintf("One %s may link to many other %s.", pair.A, plural[pair.A])}
+		about = append(about, describePair(pair, plural)[2:]...)
+		for _, side := range []string{pair.A, "other " + pair.A} {
+			t.Columns = append(t.Columns, diagramColumn{Name: side, Type: pair.A, Key: "FK"})
+			out.Links = append(out.Links, diagramLink{From: t.ID, To: pair.A, Label: side,
+				FromMany: "0..*", ToOne: "1", About: about})
+		}
+		for _, f := range pair.Fields {
+			t.Columns = append(t.Columns, column(f))
+		}
+		out.Tables = append(out.Tables, t)
+	}
 	return out
 }
 

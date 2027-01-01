@@ -26,6 +26,7 @@ type appData struct {
 	Rosters    []*rosterData
 	Enrolments []*enrolData
 	Keeps      []keepData
+	History    bool // the database records changes, so it needs the actor
 	Tx         bool // a scenario needs a transaction
 }
 
@@ -38,21 +39,20 @@ type store struct {
 	Triggers        []*trigger  // events its requests save
 	Inserts         []*reaction // records that "when" files create
 	List            *list
-	Log             *history
 
-	LogsCreate, LogsUpdate, LogsDelete bool
-	Tx                                 bool
-	Exists                             bool
-	Rules                              []blocker // rules a new record can break
-	PgErrors                           bool      // the store reads constraint names // another entity checks that this one exists
-	Table                              string
-	Getters                            []getter // read this table's links
-	Members                            []member
-	Values                             []member // set one value
-	Joins                              []join
-	Setters                            []linkMethod // set them
-	Texts                              []linkMethod // read a value for a message
-	SignIn                             *signIn      // set on the entity that authenticates
+	Pairs    []selfMethod // save pairs of two records of this kind
+	Tx       bool
+	Exists   bool
+	Rules    []blocker // rules a new record can break
+	PgErrors bool      // the store reads constraint names // another entity checks that this one exists
+	Table    string
+	Getters  []getter // read this table's links
+	Members  []member
+	Values   []member // set one value
+	Joins    []join
+	Setters  []linkMethod // set them
+	Texts    []linkMethod // read a value for a message
+	SignIn   *signIn      // set on the entity that authenticates
 }
 
 // UniqueTimes reports whether a uniqueness lookup takes a time.
@@ -98,6 +98,8 @@ type create struct {
 	Members               []check     // memberships, checked once the links exist
 	Own                   []own       // links of the new record, from the session
 	Adds                  []add       // links set after saving
+	Extra                 []input     // sent, but not stored on the record
+	Musts, Code           []string    // which extras go together, and what saves them
 	Tx                    bool
 }
 
@@ -121,6 +123,8 @@ type update struct {
 	Query, Save         string   // read and write the record
 	Scan, Args          []string // record fields, in column order
 	Dates, Times        bool     // which imports the code needs
+	Extra               []input  // sent, but not stored on the record
+	Musts, Code         []string // which extras go together, and what saves them
 }
 
 // grant is one block of an update: who may change what.
@@ -548,8 +552,9 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		for _, set := range c.Sets {
 			holder := get(m.SignIn)
 			method := "Set" + exported(set.Field.Name) + "Value"
-			holder.Values = append(holder.Values, member{Method: method, Query: fmt.Sprintf(
-				"UPDATE %s SET %s = $2 WHERE id = $1", holder.Table, ident(set.Field.Name))})
+			holder.Values = append(holder.Values, member{Method: method,
+				Query: fmt.Sprintf(
+					"UPDATE %s SET %s = $2 WHERE id = $1", holder.Table, ident(set.Field.Name))})
 			out.Adds = append(out.Adds, add{Method: method, Dep: use(e, m.SignIn), Value: strconv.Quote(set.Value)})
 		}
 
@@ -562,6 +567,11 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		// A rule reads and then saves, so both must share a transaction.
 		out.Tx = c.NeedsSignIn() || len(e.Rules) > 0
 		owner := get(e)
+		if c.Self != nil {
+			one := selfRequestOf(e, c.Self, "record.ID")
+			out.Extra, out.Musts, out.Code, out.Tx = one.Inputs, one.Musts, one.Code, true
+			owner.Pairs, owner.Exists = append(owner.Pairs, one.Method), true
+		}
 		owner.Create, owner.Tx = out, owner.Tx || out.Tx
 	}
 
@@ -627,6 +637,13 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 		out.Save = fmt.Sprintf("UPDATE %s SET %s WHERE id = $1", ident(e.Plural), strings.Join(sets, ", "))
 		out.Invariants = keeps(e)
 
+		if j := grantSelf(u); j != nil {
+			one := selfRequestOf(e, j, "id")
+			out.Extra, out.Musts, out.Code = one.Inputs, one.Musts, one.Code
+			owner := get(e)
+			owner.Pairs, owner.Exists = append(owner.Pairs, one.Method), true
+		}
+
 		for i, g := range u.Grants {
 			one := grant{Label: cmp.Or(g.Label, fmt.Sprintf("Grant %d", i+1))}
 			var keys []string
@@ -635,6 +652,11 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 					return exported(n) == field.Name || exported(n+"-id") == field.Name
 				}) {
 					keys = append(keys, fmt.Sprintf("%q", field.JSON))
+				}
+			}
+			if g.Self != nil {
+				for _, x := range out.Extra {
+					keys = append(keys, fmt.Sprintf("%q", x.JSON))
 				}
 			}
 			one.Names = strings.Join(keys, ", ")
@@ -684,7 +706,6 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 
 	reactions := react(m, stores, byName, get, use)
 	lists(m, byName, get, use, read, build)
-	logs(m, byName, get, use)
 
 	var list []*store
 	for _, e := range m.Entities {
@@ -694,6 +715,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			s.Setters = unrepeated(s.Setters, func(l linkMethod) string { return l.Method })
 			s.Members = unrepeated(s.Members, func(x member) string { return x.Method })
 			s.Values = unrepeated(s.Values, func(x member) string { return x.Method })
+			s.Pairs = unrepeated(s.Pairs, func(x selfMethod) string { return x.Method })
 			s.Texts = unrepeated(s.Texts, func(l linkMethod) string { return l.Method })
 			s.PgErrors = s.Create != nil || s.Update != nil || s.Delete != nil && len(s.Delete.Blockers) > 0 ||
 				slices.ContainsFunc(s.Setters, func(l linkMethod) bool { return len(l.Rules) > 0 })
@@ -795,6 +817,8 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	for _, k := range m.Keeps {
 		data.Keeps = append(data.Keeps, keepData{keepName(k), k.Message})
 	}
+	_, refusals := guards(m)
+	data.Keeps = append(data.Keeps, refusals...)
 	for _, e := range m.Enrolments {
 		data.Enrolments = append(data.Enrolments, enrolOf(m, module, e))
 		data.Tx = true
@@ -842,10 +866,10 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		data.Lists = true
 		shared["internal/domain/vof_page_gen.go"] = "page"
 	}
-	if slices.ContainsFunc(data.Stores, func(s *store) bool { return s.Log != nil }) {
-		shared["internal/domain/vof_log_gen.go"] = "log-entry"
-		shared["internal/service/vof_log_gen.go"] = "log-values"
+	if data.History = hasHistory(m); data.History {
+		shared["internal/domain/vof_actor_gen.go"] = "actor"
 	}
+	shared["internal/dal/vof_connect_gen.go"] = "dal-connect"
 	for _, r := range data.Reactions {
 		value := struct {
 			*reaction
@@ -933,14 +957,6 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 				}
 			}
 		}
-		if s.Log != nil {
-			for _, layer := range []string{"dal", "service"} {
-				path := "internal/" + layer + "/" + s.File + ".log_gen.go"
-				if err := render(path, layer+"-log", value); err != nil {
-					return err
-				}
-			}
-		}
 		if s.Delete != nil {
 			for _, layer := range []string{"service", "handler"} {
 				// The dot keeps this apart from any entity's file.
@@ -962,7 +978,7 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 	return nil
 }
 
-var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + logSource + mainSource + replaceTildes(decimalTemplates) + memberSource + pairSource + singleSource + rosterSource + enrolSource))
+var templates = template.Must(template.New("app").Parse(source + outboxSource + listSource + historySource + mainSource + replaceTildes(decimalTemplates) + memberSource + pairSource + singleSource + rosterSource + enrolSource))
 
 // Go raw strings cannot hold a backquote, so templates use "~".
 func replaceTildes(s string) string { return strings.ReplaceAll(s, "~", "`") }

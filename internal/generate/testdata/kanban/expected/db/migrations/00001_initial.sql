@@ -57,7 +57,7 @@ CREATE TABLE vof_outbox (
 CREATE TABLE task_logs (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     task_id     bigint NOT NULL,
-    actor_id    bigint NOT NULL,
+    actor_id    bigint,
     actor_name  text NOT NULL,
     record_name text NOT NULL,
     action      text NOT NULL,
@@ -86,6 +86,99 @@ ALTER TABLE users ADD CONSTRAINT users_id_team_id_key UNIQUE (id, team_id);
 ALTER TABLE tasks ADD CONSTRAINT tasks_assignee_team_rule
     FOREIGN KEY (assignee_id, team_id) REFERENCES users (id, team_id);
 
+-- TASK ENTITY history
+-- +goose StatementBegin
+CREATE FUNCTION tasks_history() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    -- Who is signed in. Empty when nobody is.
+    v_actor bigint := NULLIF(current_setting('vof.actor', true), '')::bigint;
+    v_who   text := COALESCE((SELECT name::text FROM users WHERE id = v_actor), '');
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action)
+        VALUES (OLD.id, v_actor, v_who, COALESCE(OLD.title::text, ''), 'deleted');
+        RETURN OLD;
+    END IF;
+    IF TG_OP = 'INSERT' AND COALESCE(NEW.title::text, '') <> '' THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'created', 'title',
+            NULL, NULL,
+            NEW.title::text, NULL);
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.title IS DISTINCT FROM NEW.title THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'changed', 'title',
+            OLD.title::text, NULL,
+            NEW.title::text, NULL);
+    END IF;
+    IF TG_OP = 'INSERT' AND COALESCE(NEW.status::text, '') <> '' THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'created', 'status',
+            NULL, NULL,
+            NEW.status::text, NULL);
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.status IS DISTINCT FROM NEW.status THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'changed', 'status',
+            OLD.status::text, NULL,
+            NEW.status::text, NULL);
+    END IF;
+    IF TG_OP = 'INSERT' AND COALESCE(NEW.priority::text, '') <> '' THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'created', 'priority',
+            NULL, NULL,
+            NEW.priority::text, NULL);
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.priority IS DISTINCT FROM NEW.priority THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'changed', 'priority',
+            OLD.priority::text, NULL,
+            NEW.priority::text, NULL);
+    END IF;
+    IF TG_OP = 'INSERT' AND COALESCE(NEW.assignee_id::text, '') <> '' THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'created', 'assignee',
+            NULL, NULL,
+            NEW.assignee_id::text, (SELECT COALESCE(name::text, '') FROM users WHERE id = NEW.assignee_id));
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.assignee_id IS DISTINCT FROM NEW.assignee_id THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'changed', 'assignee',
+            OLD.assignee_id::text, (SELECT COALESCE(name::text, '') FROM users WHERE id = OLD.assignee_id),
+            NEW.assignee_id::text, (SELECT COALESCE(name::text, '') FROM users WHERE id = NEW.assignee_id));
+    END IF;
+    IF TG_OP = 'INSERT' AND COALESCE(NEW.estimate::text, '') <> '' THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'created', 'estimate',
+            NULL, NULL,
+            lpad(((extract(epoch FROM NEW.estimate)::bigint / 60) / 1440)::text, greatest(2, length(((extract(epoch FROM NEW.estimate)::bigint / 60) / 1440)::text)), '0') || ':' || lpad(((extract(epoch FROM NEW.estimate)::bigint / 60) / 60 % 24)::text, 2, '0') || ':' || lpad(((extract(epoch FROM NEW.estimate)::bigint / 60) % 60)::text, 2, '0'), NULL);
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.estimate IS DISTINCT FROM NEW.estimate THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'changed', 'estimate',
+            lpad(((extract(epoch FROM OLD.estimate)::bigint / 60) / 1440)::text, greatest(2, length(((extract(epoch FROM OLD.estimate)::bigint / 60) / 1440)::text)), '0') || ':' || lpad(((extract(epoch FROM OLD.estimate)::bigint / 60) / 60 % 24)::text, 2, '0') || ':' || lpad(((extract(epoch FROM OLD.estimate)::bigint / 60) % 60)::text, 2, '0'), NULL,
+            lpad(((extract(epoch FROM NEW.estimate)::bigint / 60) / 1440)::text, greatest(2, length(((extract(epoch FROM NEW.estimate)::bigint / 60) / 1440)::text)), '0') || ':' || lpad(((extract(epoch FROM NEW.estimate)::bigint / 60) / 60 % 24)::text, 2, '0') || ':' || lpad(((extract(epoch FROM NEW.estimate)::bigint / 60) % 60)::text, 2, '0'), NULL);
+    END IF;
+    IF TG_OP = 'INSERT' AND COALESCE(NEW.due_date::text, '') <> '' THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'created', 'due-date',
+            NULL, NULL,
+            to_char(NEW.due_date, 'YYYY-MM-DD'), NULL);
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.due_date IS DISTINCT FROM NEW.due_date THEN
+        INSERT INTO task_logs (task_id, actor_id, actor_name, record_name, action, field, from_value, from_name, to_value, to_name)
+        VALUES (NEW.id, v_actor, v_who, COALESCE(NEW.title::text, ''), 'changed', 'due-date',
+            to_char(OLD.due_date, 'YYYY-MM-DD'), NULL,
+            to_char(NEW.due_date, 'YYYY-MM-DD'), NULL);
+    END IF;
+    RETURN NULL;
+END $$;
+-- +goose StatementEnd
+CREATE TRIGGER tasks_history AFTER INSERT OR UPDATE ON tasks
+    FOR EACH ROW EXECUTE FUNCTION tasks_history();
+CREATE TRIGGER tasks_history_delete BEFORE DELETE ON tasks
+    FOR EACH ROW EXECUTE FUNCTION tasks_history();
+
 -- +goose Down
 ALTER TABLE tasks DROP CONSTRAINT tasks_assignee_team_rule;
 DROP TABLE task_logs;
@@ -95,3 +188,4 @@ DROP TABLE tasks;
 DROP TABLE notifications;
 DROP TABLE users;
 DROP TABLE teams;
+DROP FUNCTION IF EXISTS tasks_history() CASCADE;

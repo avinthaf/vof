@@ -43,7 +43,7 @@ func ordered(entities []*model.Entity) (sorted []*model.Entity, late map[string]
 	late = map[string]bool{}
 	ready := func(e *model.Entity) bool {
 		for _, r := range e.References {
-			if !done[r.Target] && !late[e.Name+" "+r.Target] {
+			if r.Target != e.Name && !done[r.Target] && !late[e.Name+" "+r.Target] {
 				return false
 			}
 		}
@@ -173,6 +173,25 @@ func SchemaOf(m *model.Model) *Schema {
 		index(name, name+"_"+columns[1].Name+"_idx", "("+columns[1].Name+")", columns[1].Name)
 	}
 
+	// Links from a kind to itself. The second column says "other".
+	for _, link := range m.Selves {
+		e := byName[link.A]
+		name, one, other := selfTable(e)
+		label := "entity." + e.Name + " and entity." + e.Name
+		var columns []Column
+		for _, side := range []string{one, other} {
+			c := required(side, label+" "+e.Name, "bigint")
+			c.References = cascade(e)
+			columns = append(columns, c)
+		}
+		for _, f := range link.Fields {
+			columns = append(columns, fieldColumn(f, label))
+		}
+		table(name, label, columns...)
+		s.Tables[len(s.Tables)-1].Primary = one + ", " + other
+		index(name, name+"_"+other+"_idx", "("+other+")", other)
+	}
+
 	if e := m.SignIn; e != nil {
 		col := snake(e.Name) + "_id"
 		who := required(col, "sign-in", "bigint")
@@ -202,7 +221,7 @@ func SchemaOf(m *model.Model) *Schema {
 		}
 		name, key, l := snake(e.Name)+"_logs", snake(e.Name)+"_id", "entity."+e.Name+" history"
 		table(name, l, id(l),
-			required(key, l, "bigint"), required("actor_id", l, "bigint"), required("actor_name", l, "text"),
+			required(key, l, "bigint"), column("actor_id", l, "bigint"), required("actor_name", l, "text"),
 			required("record_name", l, "text"), required("action", l, "text"), column("field", l, "text"),
 			column("from_value", l, "text"), column("from_name", l, "text"),
 			column("to_value", l, "text"), column("to_name", l, "text"), now("created_at", l))
@@ -250,7 +269,9 @@ func SchemaOf(m *model.Model) *Schema {
 			s.Rules = append(s.Rules, rule)
 		}
 	}
-	s.Triggers = triggers(m)
+	s.Triggers = append(histories(m), triggers(m)...)
+	refusing, _ := guards(m)
+	s.Triggers = append(s.Triggers, refusing...)
 	return s
 }
 

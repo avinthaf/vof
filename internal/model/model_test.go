@@ -76,7 +76,7 @@ func TestErrors(t *testing.T) {
 		{"one entity.user has many entity.team", "", "write entity.teams here"},
 		{"one entity.user has name, name", "", "stated twice"},
 		{"one entity.user has unique name", "", `needs an "at most" limit`},
-		{"one entity.user has one entity.user", "", "relate to itself"},
+		{"one entity.user has one entity.user", "", `must say "may have"`},
 		{"one entity.user has one entity.team\none entity.user has one entity.team", "", "already stated"},
 		{"one entity.user has one entity.team\none entity.user has many entity.teams", "", "contradicts"},
 		{"one entity.user has one entity.team", "one entity.team has one entity.user", "one-to-one"},
@@ -294,7 +294,8 @@ func TestLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.AddScenarios([]*parser.Scenario{s}); err == nil || !strings.Contains(err.Error(), "without logging") {
+	// The database logs it, however the record goes.
+	if err := m.AddScenarios([]*parser.Scenario{s}); err != nil {
 		t.Error("a cascade into a logged entity: got", err)
 	}
 

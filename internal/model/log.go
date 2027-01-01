@@ -12,6 +12,7 @@ type Logged struct {
 	Name  string
 	Field *parser.Field // nil for a link
 	Link  *Reference    // nil for a field
+	Pair  *ManyToMany   // set for a value kept with links to itself
 }
 
 // Label is the field that names a record for people, or "".
@@ -50,6 +51,11 @@ func (b *builder) addLogs(files []*parser.File, signedIn bool) {
 				l.Field = new(e.Fields[i]) // a copy, as the list is sorted later
 			} else if i := slices.IndexFunc(e.References, func(x Reference) bool { return x.Name == name }); i >= 0 {
 				l.Link = new(e.References[i])
+			} else if pairs, ok := b.selves[e.Name]; ok && slices.ContainsFunc(pairs.Fields,
+				func(x parser.Field) bool { return x.Name == name }) {
+				pairs.A, pairs.B = e.Name, e.Name
+				l.Pair = &pairs
+				l.Field = new(pairs.Fields[slices.IndexFunc(pairs.Fields, func(x parser.Field) bool { return x.Name == name })])
 			} else {
 				b.fail(at, "entity.%s has no field or link called %q", e.Name, name)
 				continue
@@ -59,62 +65,32 @@ func (b *builder) addLogs(files []*parser.File, signedIn bool) {
 	}
 }
 
-// unlogged refuses requests that would change a logged record unseen.
-func (m *Model) unlogged() []error {
-	var errs []error
-	// Deleting a record can remove or unlink others inside the database.
-	for _, d := range m.Deletes {
-		gone := []string{d.Entity.Name}
-		for i := 0; i < len(gone); i++ {
-			for _, e := range m.Entities {
-				for _, r := range e.References {
-					if r.Target != gone[i] || r.OnDelete == "block" {
-						continue
-					}
-					removes := r.OnDelete == "delete"
-					seen := slices.ContainsFunc(e.Log, func(l Logged) bool { return l.Name == r.Name })
-					if removes && e.LogDeletion || !removes && seen {
-						errs = append(errs, fmt.Errorf("%s: deleting entity.%s would change entity.%s without logging it",
-							d.Name, d.Entity.Name, e.Name))
-					}
-					if removes && !slices.Contains(gone, e.Name) {
-						gone = append(gone, e.Name)
-					}
-				}
-			}
-		}
+// LogsName reports whether changes to this field or link are kept.
+func (e *Entity) LogsName(name string) bool {
+	return slices.ContainsFunc(e.Log, func(l Logged) bool { return l.Name == name })
+}
+
+// recordsChange reports whether a request changes a logged value of the signed-in kind.
+func (m *Model) recordsChange(e *Entity) bool {
+	if e != m.SignIn {
+		return false
 	}
-	for _, c := range m.Creates {
-		for _, back := range c.Back {
-			if slices.ContainsFunc(m.SignIn.Log, func(l Logged) bool { return l.Name == back.Reference.Name }) {
-				errs = append(errs, fmt.Errorf("%s: its \"link\" line changes entity.%s.%s, which cannot be logged yet",
-					c.Name, m.SignIn.Name, back.Reference.Name))
-			}
-		}
-	}
-	for _, c := range m.Creates {
-		// The log needs someone to name, and nobody is signed in yet.
-		if c.Entity.LogCreation && c.Password != "" {
-			errs = append(errs, fmt.Errorf("%s: creating entity.%s happens before sign-in, so it cannot be logged",
-				c.Name, c.Entity.Name))
-		}
-	}
-	for _, r := range m.Reactions {
-		if r.Create.LogCreation {
-			errs = append(errs, fmt.Errorf("%s: entity.%s is created by a \"when\" file, so nobody can be logged",
-				r.Name, r.Create.Name))
-		}
-	}
+	return slices.ContainsFunc(m.Creates, func(c *Create) bool {
+		return slices.ContainsFunc(c.Sets, func(s SetValue) bool { return e.LogsName(s.Field.Name) })
+	}) || slices.ContainsFunc(m.Enrolments, func(x *Enrolment) bool { return e.LogsName(x.Field.Name) })
+}
+
+// unused warns about history that no request would write.
+func (m *Model) unused() {
 	for _, e := range m.Entities {
-		unused := func(wanted, found bool, what, verb string) {
+		warn := func(line int, wanted, found bool, what, verb string) {
 			if wanted && !found {
 				m.Warnings = append(m.Warnings, fmt.Sprintf(
-					"entity.%s logs %s, but no scenario %s it", e.Name, what, verb))
+					"%s:%d: entity.%s logs %s, but no scenario %s it", e.Path, line, e.Name, what, verb))
 			}
 		}
-		unused(e.LogCreation, slices.ContainsFunc(m.Creates, func(c *Create) bool { return c.Entity == e }), "creation", "creates")
-		unused(len(e.Log) > 0, slices.ContainsFunc(m.Updates, func(u *Update) bool { return u.Entity == e }), "updates", "updates")
-		unused(e.LogDeletion, slices.ContainsFunc(m.Deletes, func(d *Delete) bool { return d.Entity == e }), "deletion", "deletes")
+		warn(e.CreationLine, e.LogCreation, slices.ContainsFunc(m.Creates, func(c *Create) bool { return c.Entity == e }), "creation", "creates")
+		warn(e.UpdatesLine, slices.ContainsFunc(e.Log, func(l Logged) bool { return l.Pair == nil }), slices.ContainsFunc(m.Updates, func(u *Update) bool { return u.Entity == e }) || m.recordsChange(e), "updates", "updates")
+		warn(e.DeletionLine, e.LogDeletion, slices.ContainsFunc(m.Deletes, func(d *Delete) bool { return d.Entity == e }), "deletion", "deletes")
 	}
-	return errs
 }

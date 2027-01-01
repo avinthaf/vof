@@ -143,6 +143,8 @@ func obligations(m *model.Model) *ledger {
 		l.need("signin/sign-out", where, "signing out ends the session")
 	}
 
+	l.links(m)
+
 	for _, c := range m.Creates {
 		e, n := c.Entity, c.Name
 		here := at(c.Path, c.Line)
@@ -169,6 +171,20 @@ func obligations(m *model.Model) *ledger {
 		}
 		for _, set := range c.Sets {
 			l.need(id("create", n, "set", set.Field.Name), at(c.Path, set.Line), "%s sets the caller's %s", n, set.Field.Name)
+			if m.SignIn.LogsName(set.Field.Name) {
+				l.need(id("create", n, "set-log", set.Field.Name), at(c.Path, set.Line), "%s logs the change to %s", n, set.Field.Name)
+			}
+		}
+		if c.Self != nil {
+			l.linkKeys(m, e, c.Self, n, at(c.Path, c.Self.Line), false,
+				func(parts ...any) string { return id(append([]any{"create", n}, parts...)...) })
+		}
+		for _, r := range c.References {
+			if i := slices.IndexFunc(m.Guards, func(g *model.Guard) bool { return g.Entity == e && g.Same != nil }); i >= 0 &&
+				slices.ContainsFunc(model.SelfLinks(e), func(x model.Reference) bool { return x.Name == r.Name }) {
+				g := m.Guards[i]
+				l.need(id("create", n, "same", r.Name), at(g.Path, g.Line), "%s refuses an unlike %s", n, r.Name)
+			}
 		}
 		for _, o := range c.Own {
 			l.need(id("create", n, "own", o.Name), at(c.Path, o.Line), "%s links the new record's %s", n, o.Name)
@@ -232,6 +248,14 @@ func obligations(m *model.Model) *ledger {
 	for _, u := range m.Updates {
 		e, n := u.Entity, u.Name
 		first := at(u.Path, u.Grants[0].Line)
+		for i, g := range u.Grants {
+			if g.Self != nil {
+				l.linkKeys(m, e, g.Self, n, at(u.Path, g.Self.Line), true,
+					func(parts ...any) string { return id(append([]any{"update", n, i}, parts...)...) })
+			} else if grantSelf(u) != nil && len(g.Checks) > 0 {
+				l.need(id("update", n, i, "self-none"), at(u.Path, g.Line), "%s: this block cannot link records", n)
+			}
+		}
 		if u.NeedsSignIn() {
 			l.need(id("update", n, "signed-out"), first, "%s refuses a signed-out caller", n)
 		}
@@ -443,6 +467,16 @@ func (l *ledger) unused(m *model.Model, entity map[string]*model.Entity) {
 			}
 		}
 		for _, logged := range e.Log {
+			// Links to the same kind are listed on their own, unless a request sends one.
+			if logged.Pair != nil || logged.Link != nil && logged.Link.Target == e.Name &&
+				!slices.ContainsFunc(m.Updates, func(u *model.Update) bool { return u.Entity == e && u.Sends(logged.Name) }) {
+				continue
+			}
+			// A request that sets it has its own entry.
+			if e == m.SignIn && setsField(m, logged.Name) &&
+				!slices.ContainsFunc(m.Updates, func(u *model.Update) bool { return u.Entity == e && u.Sends(logged.Name) }) {
+				continue
+			}
 			record := l.need
 			if !slices.ContainsFunc(m.Updates, func(u *model.Update) bool { return u.Entity == e && u.Sends(logged.Name) }) {
 				record = l.never
@@ -561,6 +595,9 @@ func (l *ledger) enrolments(m *model.Model) {
 		key := func(parts ...any) string { return id(append([]any{"enrol", n}, parts...)...) }
 		l.need(key("works"), here, "%s adds the %s and sets the %s", n, words(m.SignIn.Name), e.Field.Name)
 		l.need(key("signed-out"), here, "%s refuses a signed-out caller", n)
+		if m.SignIn.LogsName(e.Field.Name) {
+			l.need(key("log"), here, "%s logs the change to %s", n, e.Field.Name)
+		}
 		l.need(key("required"), here, "%s needs every value", n)
 		l.need(key("unknown"), here, "%s refuses a %s that does not exist", n, words(m.SignIn.Name))
 		if e.Param && e.Field.Type == "enums" {
@@ -594,4 +631,11 @@ func (l *ledger) keeps(m *model.Model) {
 			}
 		}
 	}
+}
+
+// setsField reports whether a request sets this field of the signed-in kind.
+func setsField(m *model.Model, name string) bool {
+	return slices.ContainsFunc(m.Creates, func(c *model.Create) bool {
+		return slices.ContainsFunc(c.Sets, func(s model.SetValue) bool { return s.Field.Name == name })
+	}) || slices.ContainsFunc(m.Enrolments, func(e *model.Enrolment) bool { return e.Field.Name == name })
 }

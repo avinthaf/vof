@@ -31,6 +31,7 @@ func (w *writer) enrolment(e *model.Enrolment) {
 	if i := slices.IndexFunc(e.Field.Values, func(v string) bool { return v != value }); i >= 0 {
 		other = e.Field.Values[i]
 	}
+	logged := isLogged(me, e.Field.Name)
 	same := slices.ContainsFunc(e.Checks, func(c *model.EnrolCheck) bool { return c.Same })
 
 	// arrange passes the caller's checks before "stop", with a person in no group.
@@ -65,11 +66,25 @@ func (w *writer) enrolment(e *model.Enrolment) {
 	}
 	all := len(e.Checks)
 
+	history := func(s *scene, person *obj) {
+		if logged {
+			s.add("%s", historyIs(me, s.ref(person), "me.id", e.Field.Name, other, value))
+		}
+	}
+
 	s, group, person := arrange(all, nil)
+	if logged {
+		person.fields[column] = strconv.Quote(other)
+	}
 	s.add("%s.expect(204)", call("me", s.ref(person), value))
+	history(s, person)
 	s.add("%s", linkIs(me, s.ref(person), e.Link.Name, s.ref(group)))
 	s.add("%s", holds(s, person, value))
-	w.test(s, name+"_Works", "Someone with none joins the caller's.", true, key("works"))
+	keys := []string{key("works")}
+	if logged {
+		keys = append(keys, key("log"))
+	}
+	w.test(s, name+"_Works", "Someone with none joins the caller's.", true, keys...)
 
 	if same {
 		s, group, person = arrange(all, nil)
@@ -77,6 +92,7 @@ func (w *writer) enrolment(e *model.Enrolment) {
 		person.fields[column] = strconv.Quote(other)
 		s.add("%s.expect(204)", call("me", s.ref(person), value))
 		s.add("%s", holds(s, person, value))
+		history(s, person)
 		w.test(s, name+"_Changes", "Someone already there is changed.", true, key("changes"))
 	}
 

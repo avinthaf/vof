@@ -6,6 +6,8 @@ import (
 	"context"
 	"net/http"
 
+	"app/internal/domain"
+
 	"app/internal/service"
 )
 
@@ -71,7 +73,9 @@ func RequireSignIn(s *service.SignInService, next http.HandlerFunc) http.Handler
 				return
 			}
 			if found {
-				next(w, r.WithContext(context.WithValue(r.Context(), signedInKey{}, id)))
+				ctx := context.WithValue(r.Context(), signedInKey{}, id)
+				ctx = domain.WithActor(ctx, id) // for the history
+				next(w, r.WithContext(ctx))
 				return
 			}
 		}

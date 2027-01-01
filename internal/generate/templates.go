@@ -33,7 +33,7 @@ import (
 {{- if .UniqueTimes}}
 	"time"
 {{- end}}
-{{if or .Create .Update .Inserts .List .Log}}
+{{if or .Create .Update .Inserts .List}}
 	"{{.Module}}/internal/domain"
 {{end}})
 
@@ -58,11 +58,11 @@ type {{.Name}}Store interface {
 	{{.Method}}(ctx context.Context, id, linked int64) error
 {{- end}}
 {{- template "member-contracts" .}}
+{{- range .Pairs}}
+	{{.Method}}(ctx context.Context, {{.Params}}) error
+{{- end}}
 {{- if .Exists}}
 	Exists(ctx context.Context, id int64) (bool, error)
-{{- end}}
-{{- if .Log}}
-	Log(ctx context.Context, entry domain.LogEntry) error
 {{- end}}
 {{- with .List}}
 	{{.Method}}(ctx context.Context, owner int64, after *domain.Position, limit int{{if .Filtered}}, viewer int64{{end}}) ([]domain.{{$.Name}}, *domain.Position, error)
@@ -93,7 +93,7 @@ type {{.Method}}Store interface {
 package dal
 
 import (
-{{- if or .Create .Update .SignIn .Getters .Texts .Setters .Delete .Exists .Inserts .Members .Values}}
+{{- if or .Create .Update .SignIn .Getters .Texts .Setters .Delete .Exists .Inserts .Members .Values .Pairs}}
 	"context"
 {{- end}}
 {{- if or .Create .Update .SignIn .Getters .Texts .Delete .PgErrors}}
@@ -124,6 +124,20 @@ type {{.Name}}Store struct {
 func New{{.Name}}Store(db *pgxpool.Pool) *{{.Name}}Store {
 	return &{{.Name}}Store{db: db}
 }
+{{- range .Pairs}}
+
+// {{.Method}} pairs two records, or changes what the pair holds.
+func (s *{{$.Name}}Store) {{.Method}}(ctx context.Context, {{.Params}}) error {
+{{- range .Queries}}
+	if _, err := conn(ctx, s.db).Exec(ctx,
+		{{printf "%q" .SQL}},
+		{{.Args}}); err != nil {
+		return err
+	}
+{{- end}}
+	return nil
+}
+{{- end}}
 {{with .Create}}
 // Create saves the record and sets its ID.
 func (s *{{$.Name}}Store) Create(ctx context.Context, record *domain.{{$.Name}}{{if .Password}}, passwordHash string{{end}}) error {
@@ -435,6 +449,9 @@ type {{.Method}}Input struct {
 {{- range .Inputs}}
 	{{.Name}} {{.Type}}
 {{- end}}
+{{- range .Extra}}
+	{{.Name}} {{.Type}}
+{{- end}}
 {{- if .Password}}
 	Password string
 {{- end}}
@@ -604,13 +621,11 @@ func (s *{{.Name}}Service) {{if .Create.Tx}}{{.Create.Inner}}{{else}}{{.Create.M
 	if err := s.store.Create(ctx, &record{{if .Create.Password}}, string(passwordHash){{end}}); err != nil {
 		return record, err
 	}
+{{- range .Create.Code}}
+	{{.}}
+{{- end}}
 {{- range .Create.Adds}}
 	if err := s.{{.Dep}}.{{.Method}}(ctx, {{if .Value}}in.{{$.Create.Current}}, {{.Value}}{{else if .NewFirst}}record.ID, in.{{$.Create.Current}}{{else}}in.{{$.Create.Current}}, record.ID{{end}}); err != nil {
-		return record, err
-	}
-{{- end}}
-{{- if .LogsCreate}}
-	if err := s.logCreation(ctx, record, in.{{.Create.Current}}); err != nil {
 		return record, err
 	}
 {{- end}}
@@ -720,11 +735,6 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64{{if .Curren
 	}
 {{- end}}
 {{- end}}
-{{- if $.LogsDelete}}
-	if err := s.logDeletion(ctx, id, {{.Current}}); err != nil {
-		return err
-	}
-{{- end}}
 	return s.store.Delete(ctx, id)
 }
 {{end}}{{end}}
@@ -776,6 +786,9 @@ type {{.Create.Method}}Request struct {
 {{- if .Create.Password}}
 	Password string ~json:"{{.Create.Password}}"~
 {{- end}}
+{{- range .Create.Extra}}
+	{{.Name}} {{.Raw}} ~json:"{{.JSON}}"~
+{{- end}}
 }
 
 // input checks the request and converts it for the service.
@@ -818,6 +831,20 @@ func (r {{.Create.Method}}Request) input() (in service.{{.Create.Method}}Input, 
 {{- end}}
 		in.{{.Name}} = {{if .Optional}}&{{end}}value
 	}
+{{- end}}
+{{- range .Create.Extra}}
+	if r.{{.Name}} != nil {
+		value := *r.{{.Name}}
+{{- if .IsText}}
+		problems = append(problems, checkText("{{.JSON}}", value, {{.AtLeast}}, {{.AtMost}}, false)...)
+{{- else if eq .Kind "enums"}}
+		problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
+{{- end}}
+		in.{{.Name}} = &value
+	}
+{{- end}}
+{{- range .Create.Musts}}
+	{{.}}
 {{- end}}
 {{- with .Create.Password}}
 	problems = append(problems, checkPassword("{{.}}", r.Password)...)
@@ -925,6 +952,9 @@ type {{.Method}}Input struct {
 {{- range .Fields}}
 	{{.Name}} Change[{{.Type}}]
 {{- end}}
+{{- range .Extra}}
+	{{.Name}} {{.Type}}
+{{- end}}
 }
 
 // {{.Method}} runs the whole scenario in one transaction.
@@ -1000,12 +1030,15 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 {{- range .Fields}}
 		{"{{.JSON}}", in.{{.Name}}.Set},
 {{- end}}
+{{- range .Extra}}
+		{"{{.JSON}}", in.{{.Name}} != nil},
+{{- end}}
 	} {
 		if sent.set && !allowed[sent.name] {
 			return record, limited
 		}
 	}
-{{- if or $.Triggers $.LogsUpdate}}
+{{- if $.Triggers}}
 	before := record // to see what this request changes
 {{- end}}
 {{range .Fields}}
@@ -1044,10 +1077,8 @@ func (s *{{$.Name}}Service) {{.Inner}}(ctx context.Context, id int64, in {{.Meth
 	if err := s.store.Update(ctx, &record); err != nil {
 		return record, err
 	}
-{{- if $.LogsUpdate}}
-	if err := s.logChanges(ctx, before, record, {{.Current}}); err != nil {
-		return record, err
-	}
+{{- range .Code}}
+	{{.}}
 {{- end}}
 {{- range $.Triggers}}
 	// {{.Key}}: only a new value counts.
@@ -1086,6 +1117,9 @@ import (
 type {{.Method}}Request struct {
 {{- range .Fields}}
 	{{.Name}} optional[{{.Read}}] ~json:"{{.JSON}}"~
+{{- end}}
+{{- range .Extra}}
+	{{.Name}} {{.Raw}} ~json:"{{.JSON}}"~
 {{- end}}
 }
 
@@ -1129,6 +1163,20 @@ func (r {{.Method}}Request) input() (in service.{{.Method}}Input, problems []str
 			in.{{.Name}}.Value = {{if .Optional}}&{{end}}value
 		}
 	}
+{{- end}}
+{{- range .Extra}}
+	if r.{{.Name}} != nil {
+		value := *r.{{.Name}}
+{{- if .IsText}}
+		problems = append(problems, checkText("{{.JSON}}", value, {{.AtLeast}}, {{.AtMost}}, false)...)
+{{- else if eq .Kind "enums"}}
+		problems = append(problems, checkOneOf("{{.JSON}}", value, {{.Choices}})...)
+{{- end}}
+		in.{{.Name}} = &value
+	}
+{{- end}}
+{{- range .Musts}}
+	{{.}}
 {{- end}}
 	return in, problems
 }
@@ -1422,6 +1470,11 @@ import (
 	"context"
 	"net/http"
 
+{{- if .History}}
+
+	"{{.Module}}/internal/domain"
+{{- end}}
+
 	"{{.Module}}/internal/service"
 )
 
@@ -1487,7 +1540,11 @@ func RequireSignIn(s *service.SignInService, next http.HandlerFunc) http.Handler
 				return
 			}
 			if found {
-				next(w, r.WithContext(context.WithValue(r.Context(), signedInKey{}, id)))
+				ctx := context.WithValue(r.Context(), signedInKey{}, id)
+{{- if .History}}
+				ctx = domain.WithActor(ctx, id) // for the history
+{{- end}}
+				next(w, r.WithContext(ctx))
 				return
 			}
 		}

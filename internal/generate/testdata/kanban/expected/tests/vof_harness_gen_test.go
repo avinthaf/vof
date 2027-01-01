@@ -27,6 +27,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"app/db/migrations"
+	"app/internal/dal"
 	"app/internal/server"
 )
 
@@ -84,7 +85,7 @@ func start(t *testing.T) *app {
 		t.Fatal(err)
 	}
 
-	db, err := pgxpool.New(context.Background(), u.String())
+	db, err := dal.Connect(context.Background(), u.String())
 	if err != nil {
 		t.Fatal(err)
 	}

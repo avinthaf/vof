@@ -115,12 +115,14 @@ type LinkLine struct {
 type Set struct {
 	Field, Value string
 	Param        bool // new-<field>: the caller sends the value
+	Skippable    bool // new-<field>?: the caller may leave the link out
 }
 
 // End is one side of a link.
 type End struct {
 	Entity  string
 	Current bool
+	Other   bool // "other entity.a": another record of the same kind
 }
 
 type failLine struct {
@@ -643,6 +645,7 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 		end := End{Current: p.accept("current")}
 		if !end.Current {
 			p.accept("the")
+			end.Other = p.accept("other")
 		}
 		var err error
 		if end.Entity, err = p.entity(); err != nil {
@@ -655,7 +658,8 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 	// known refuses an end that nothing has named yet.
 	known := func(end End, at int) error {
 		created := slices.ContainsFunc(s.Creates, func(c CreateLine) bool { return c.Entity == end.Entity })
-		if end.Current || created || alone && !l.Left.Current {
+		updated := slices.ContainsFunc(s.Updates, func(u UpdateLine) bool { return u.Entity == end.Entity })
+		if end.Current || end.Other || created || updated || alone && !l.Left.Current {
 			return nil
 		}
 		p.pos = at
@@ -695,7 +699,9 @@ func (p *sentence) linkLine(s *Scenario, line int) error {
 			}
 			p.pos++
 			var ok bool
-			if set.Param = p.accept("new-" + set.Field); !set.Param {
+			if set.Skippable = p.accept("new-" + set.Field + "?"); set.Skippable {
+				set.Param = true
+			} else if set.Param = p.accept("new-" + set.Field); !set.Param {
 				if set.Value, ok = p.quoted(); !ok {
 					return p.fail(`expected a value in "quotes"`)
 				}

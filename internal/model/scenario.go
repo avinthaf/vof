@@ -25,6 +25,7 @@ type Create struct {
 	Back       []Back     // links on the signed-in record, set afterwards
 	Joins      []Join     // pairs made with the signed-in record, afterwards
 	Sets       []SetValue // values set on the signed-in record, afterwards
+	Self       *SelfJoin  // a pair with another record of the same kind
 }
 
 // Join pairs the new record with the signed-in one.
@@ -106,8 +107,9 @@ func (u *Update) Sends(name string) bool {
 type Grant struct {
 	Label  string // the block's "(NAME)", or empty
 	Checks []*Check
-	Names  []string // fields and links
-	Line   int      // of its "update" line
+	Names  []string  // fields and links
+	Line   int       // of its "update" line
+	Self   *SelfJoin // lets the caller pair the record with another
 }
 
 // Check is one condition that must hold.
@@ -219,6 +221,10 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 				continue
 			}
 			names[s.Name] = s.Path
+			if s.Links[0].Left.Other || s.Links[0].Right.Other {
+				fail(s.Links[0].Line, "linking \"other\" records goes with \"create\" or \"update\" for now")
+				continue
+			}
 			m.addPairing(s, paired, fail)
 			continue
 		}
@@ -291,7 +297,7 @@ func (m *Model) AddScenarios(scenarios []*parser.Scenario) error {
 		errs = append(errs, fmt.Errorf("%s: entity.%s sets off another \"when\" file, which is not supported yet",
 			paths[r.Name], r.Create.Name))
 	})
-	errs = append(errs, m.unlogged()...)
+	m.unused()
 	errs = append(errs, m.unheard()...)
 	return errors.Join(errs...)
 }
@@ -350,7 +356,9 @@ func (m *Model) addUpdate(s *parser.Scenario, updated map[string]string, fail fu
 
 	u := &Update{Name: s.Name, Path: s.Path, Entity: e}
 	for _, block := range append([]*parser.Scenario{s}, s.Others...) {
-		if len(block.Updates) != 1 || len(block.Creates)+len(block.Deletes)+len(block.Links) > 0 {
+		other := func(l parser.LinkLine) bool { return l.Left.Other || l.Right.Other }
+		if len(block.Updates) != 1 || len(block.Creates)+len(block.Deletes) > 0 || len(block.Links) > 1 ||
+			len(block.Links) == 1 && !other(block.Links[0]) {
 			fail(block.Line, "every block needs one \"update\" line and no other actions")
 			return
 		}
@@ -367,6 +375,21 @@ func (m *Model) addUpdate(s *parser.Scenario, updated map[string]string, fail fu
 			if !slices.Contains(every, name) {
 				fail(line.Line, "entity.%s has no field or link called %q", e.Name, name)
 			}
+		}
+		for _, l := range block.Links {
+			join, err := m.selfJoin(e, l)
+			switch {
+			case err != nil:
+				fail(l.Line, "%v", err)
+				continue
+			case !join.Optional:
+				fail(l.Line, "an update may skip any value, so write \"new-%s?\"", join.Sets[0].Field)
+				continue
+			}
+			if i := slices.IndexFunc(u.Grants, func(o *Grant) bool { return o.Self != nil }); i >= 0 && !u.Grants[i].Self.same(join) {
+				fail(l.Line, "every block must write the same link line")
+			}
+			g.Self = join
 		}
 		c := &Create{Entity: e}
 		m.checks(block, c, e, fail)
@@ -470,6 +493,17 @@ func signInName(m *Model) string {
 // links works out what each "link" line sets.
 func (m *Model) links(s *parser.Scenario, c *Create, fail func(int, string, ...any)) {
 	for _, l := range s.Links {
+		if l.Left.Other || l.Right.Other {
+			join, err := m.selfJoin(c.Entity, l)
+			switch {
+			case err != nil:
+				fail(l.Line, "%v", err)
+			case c.Self != nil:
+				fail(l.Line, "only one link of this kind per scenario yet")
+			}
+			c.Self = join
+			continue
+		}
 		if l.Left.Current == l.Right.Current {
 			fail(l.Line, "\"link\" joins the new record with a \"current\" one for now")
 			continue

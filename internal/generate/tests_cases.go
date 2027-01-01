@@ -212,6 +212,23 @@ func logRow(e *model.Entity, record, action, name string) string {
 		snake(e.Name), snake(e.Name), action, name, record)
 }
 
+// historyIs checks for the line that says who changed a value.
+func historyIs(e *model.Entity, record, actor, name, from, to string) string {
+	return fmt.Sprintf("a.expectCount(1, \"SELECT count(*) FROM %s_logs WHERE %s_id = $1 AND actor_id = $2 "+
+		"AND field = '%s' AND from_value = $3 AND to_value = $4\", %s, %s, %q, %q)",
+		snake(e.Name), snake(e.Name), name, record, actor, from, to)
+}
+
+// notValue is one of the field's values, other than this one.
+func notValue(f parser.Field, value string) string {
+	for _, v := range f.Values {
+		if v != value {
+			return v
+		}
+	}
+	return "old"
+}
+
 func isLogged(e *model.Entity, name string) bool {
 	return slices.ContainsFunc(e.Log, func(l model.Logged) bool { return l.Name == name })
 }
@@ -256,12 +273,22 @@ func (w *writer) arrange(s *scene, c *model.Create, fail int) (*obj, map[string]
 		if l.Skippable {
 			continue
 		}
-		to := s.new(l.Target)
-		record.links[l.Name] = to
+		to, decided := record.links[l.Name]
+		if !decided || to == nil {
+			to = s.new(l.Target)
+			record.links[l.Name] = to
+		}
 		if !s.keep(record) && fail < 0 {
 			return nil, nil, false
 		}
 		body[sentKey(l)] = s.ref(to)
+	}
+	// A link that cannot be skipped is part of every good request.
+	if c.Self != nil && !c.Self.Optional {
+		body[otherKey(c.Entity)] = s.ref(w.another(s, record, c.Self))
+		for k, v := range linkValues(c.Self) {
+			body[k] = v
+		}
 	}
 	if c.Password != "" {
 		body[c.Password] = "password"
@@ -347,6 +374,11 @@ func (w *writer) create(c *model.Create) {
 		}
 		for _, set := range c.Sets {
 			add(columnIs(w.m.SignIn, "me.id", set.Field, strconv.Quote(set.Value)), key("set", set.Field.Name))
+			if isLogged(w.m.SignIn, set.Field.Name) {
+				was := notValue(set.Field, set.Value)
+				s.me.fields[ident(set.Field.Name)] = strconv.Quote(was)
+				add(historyIs(w.m.SignIn, "me.id", "me.id", set.Field.Name, was, set.Value), key("set-log", set.Field.Name))
+			}
 		}
 		for _, o := range c.Own {
 			sent[o.Name] = true
@@ -465,6 +497,29 @@ func (w *writer) create(c *model.Create) {
 			s.add("a.new%s(row{%q: %s})", exported(e.Name), ident(f.Name), stored)
 			s.add("%s.expect(409)", call(body))
 			w.test(s, name+"_Taken"+kind, "The value is already used.", who == "me", key("unique", f.Name))
+		}
+	}
+	if c.Self != nil {
+		w.selfLinked(name, who == "me", key, linking{e: e, j: c.Self,
+			start: func() (*scene, *obj, map[string]string) {
+				s := w.scene()
+				record, body, _ := w.arrange(s, c, -1)
+				return s, record, body
+			},
+			send: func(_ *scene, _ *obj, body map[string]string) string { return call(body) }})
+	}
+	// A request that links two unlike records is refused, and says why.
+	if i := slices.IndexFunc(w.m.Guards, func(g *model.Guard) bool { return g.Entity == e && g.Same != nil }); i >= 0 {
+		for _, l := range c.References {
+			if !slices.ContainsFunc(model.SelfLinks(e), func(x model.Reference) bool { return x.Name == l.Name }) {
+				continue
+			}
+			s := w.scene()
+			_, body, _ := w.arrange(s, c, -1)
+			body[sentKey(l)] = s.ref(s.new(e.Name))
+			s.add("%s.expect(409, %s)", call(body), exact(w.m.Guards[i].Message))
+			w.test(s, name+"_Unlike"+exported(l.Name), "Records that differ cannot be linked.", who == "me",
+				key("same", l.Name))
 		}
 	}
 	if c.Password != "" {
@@ -598,6 +653,25 @@ func (w *writer) changeOf(s *scene, record *obj, name string) (edit, bool) {
 	}
 	r := reference(e, name)
 	to := s.new(r.Target)
+	// A record of the same kind must share what linked records share.
+	for _, g := range w.m.Guards {
+		if g.Same == nil || g.Entity != e || r.Target != e.Name {
+			continue
+		}
+		shared := record.links[g.Same.Name]
+		if shared == nil {
+			shared = s.new(g.Same.Target)
+			record.links[g.Same.Name] = shared
+		}
+		to.links[g.Same.Name] = shared
+	}
+	// Changing the shared link itself would break the links already made.
+	if slices.ContainsFunc(w.m.Guards, func(g *model.Guard) bool {
+		return g.Same != nil && g.Entity == e && g.Same.Name == name &&
+			slices.ContainsFunc(model.SelfLinks(e), func(x model.Reference) bool { return record.links[x.Name] != nil })
+	}) {
+		return edit{}, false
+	}
 	for _, rule := range e.Rules {
 		switch {
 		case rule.Member != nil && name == rule.Link.Name:
@@ -777,6 +851,37 @@ func (w *writer) update(u *model.Update) {
 	if s, _, _, ok := w.updating(u, 0); ok {
 		s.add("a.call(%s, \"PATCH\", \"/%s/999999\", nil).expect(404)", who, e.Plural)
 		w.test(s, name+"_Missing", "There is no such record.", who == "me", key("missing"))
+	}
+
+	for i, g := range u.Grants {
+		if g.Self == nil {
+			continue
+		}
+		if _, _, _, ok := w.updating(u, i); ok {
+			grant := func(parts ...any) string { return key(append([]any{i}, parts...)...) }
+			w.selfLinked(name+"_"+grantName(g, i), who == "me", grant, linking{e: e, j: g.Self,
+				start: func() (*scene, *obj, map[string]string) {
+					s, record, _, _ := w.updating(u, i)
+					return s, record, map[string]string{}
+				},
+				send: func(s *scene, record *obj, body map[string]string) string { return patch(s, record, who, body) }})
+		}
+	}
+	// A block without the line cannot link.
+	if j := grantSelf(u); j != nil {
+		for i, g := range u.Grants {
+			s, record, alone, ok := w.updating(u, i)
+			if g.Self != nil || !ok || !alone || len(g.Checks) == 0 {
+				continue
+			}
+			target := w.another(s, record, j)
+			body := linkValues(j)
+			body[otherKey(e)] = s.ref(target)
+			s.add("%s", patch(s, record, who, body))
+			s.add("%s", pairCount(e, j, 0, s.ref(record), s.ref(target), nil))
+			w.test(s, name+"_"+grantName(g, i)+"CannotLink", "This block does not link records.", who == "me",
+				key(i, "self-none"))
+		}
 	}
 
 	for _, target := range everyName(e) {

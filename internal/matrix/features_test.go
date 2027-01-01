@@ -422,7 +422,7 @@ var extras = map[string]map[string]string{
 	},
 	"team ranks": {
 		"user.entity.vf": "one entity.user has unique email as email, rank as enums \"admin\", \"member\" with default \"member\"\n" +
-			"one entity.user authenticates with email and password\none entity.user may have one entity.team\n",
+			"one entity.user authenticates with email and password\none entity.user may have one entity.team\nlog entity.user updates in rank\n",
 		"team.entity.vf": "one entity.team has name\n(RULE-001)\ncheck entity.team keeps at least one entity.user with rank \"admin\"\n" +
 			"otherwise fail with \"Keep an admin.\"\n",
 		"hall.entity.vf": "one entity.hall has name, one entity.team\n",
@@ -436,6 +436,57 @@ var extras = map[string]map[string]string{
 			"check entity.user has no rank new-rank in entity.team\nthen link entity.user to current entity.team\n" +
 			"then update entity.user.rank to new-rank\notherwise fail with \"No team.\"\notherwise fail with \"Admins only.\"\n" +
 			"otherwise fail with \"Other team.\"\notherwise fail with \"Already {new-rank}.\"\n",
+	},
+	"linked cards": {
+		"user.entity.vf": "one entity.user has unique email as email\none entity.user authenticates with email and password\n",
+		"box.entity.vf":  "one entity.box has name\n",
+		"card.entity.vf": "one entity.card has title with at most 60 characters, one entity.box\n" +
+			"one entity.card may have one entity.card with fieldname parent on delete clear\n" +
+			"one entity.card may have many entity.cards\n" +
+			"    with relation as enums \"blocks\", \"follows\", \"pairs\"(both ways)\n" +
+			"(RULE-001)\ncheck parent never loops\notherwise fail with \"That makes a circle.\"\n" +
+			"(RULE-002)\ncheck relation \"blocks\" never loops\notherwise fail with \"They block each other.\"\n" +
+			"(RULE-003)\ncheck linked entity.card has the same entity.box\notherwise fail with \"Another box.\"\n" +
+			"log entity.card creation\nlog entity.card updates in title, parent, relation\nlog entity.card deletion\n",
+		"create-card.scenario.vf": "create one entity.card with title, box, parent?\n" +
+			"then link entity.card to other entity.card with relation new-relation?\n",
+		"update-card.scenario.vf": "update entity.card with title, box, parent\n" +
+			"then link entity.card to other entity.card with relation new-relation?\n",
+		"delete-card.scenario.vf": "delete entity.card\n",
+	},
+	"blocked notes": {
+		"user.entity.vf": "one entity.user has unique email as email\none entity.user authenticates with email and password\n",
+		"note.entity.vf": "one entity.note has name, one entity.user with fieldname author\n" +
+			"one entity.note may have one entity.user with fieldname editor, body\n" +
+			"one entity.note may have many entity.notes\n    with kind as enums \"blocks\", \"cites\" with default \"cites\",\n" +
+			"    with reason as text\n",
+		"create-note.scenario.vf": "create one entity.note with name, body?\n" +
+			"then link current entity.user to entity.note via entity.note.author\n" +
+			"then link other entity.note to entity.note with kind new-kind, reason new-reason\n",
+		"update-note.scenario.vf": "(AUTHOR)\ncheck entity.note belongs to current entity.user via entity.note.author\n" +
+			"update entity.note with name, body, editor\n" +
+			"then link other entity.note to entity.note with kind new-kind?, reason new-reason?\n" +
+			"otherwise fail with \"Not yours.\"\n" +
+			"(EDITOR)\ncheck entity.note belongs to current entity.user via entity.note.editor\n" +
+			"update entity.note with body\notherwise fail with \"Not your draft.\"\n",
+	},
+	"people who follow": {
+		"user.entity.vf": "one entity.user has unique email as email\none entity.user authenticates with email and password\n" +
+			"one entity.user may have one entity.user with fieldname manager\n" +
+			"one entity.user may have many entity.users\n" +
+			"(RULE-001)\ncheck manager never loops\notherwise fail with \"Nobody manages their own boss.\"\n" +
+			"log entity.user updates in manager\n",
+		"update-user.scenario.vf": "check entity.user belongs to current entity.user via entity.user.manager\n" +
+			"update entity.user with manager\notherwise fail with \"Not your report.\"\n",
+	},
+	"chains": {
+		"user.entity.vf": "one entity.user has unique email as email\none entity.user authenticates with email and password\n",
+		"step.entity.vf": "one entity.step has name\n" +
+			"one entity.step may have one entity.step with fieldname after on delete remove\n" +
+			"one entity.step may have one entity.step with fieldname twin\n" +
+			"one entity.step may have many entity.steps\n    with note as text\n",
+		"create-step.scenario.vf": "create one entity.step\n",
+		"delete-step.scenario.vf": "delete entity.step\n",
 	},
 	"nobody signs in": {
 		"thing.entity.vf":          "one entity.thing has name with at most 40 characters, size as number\none entity.thing may have note\n",

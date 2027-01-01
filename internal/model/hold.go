@@ -106,8 +106,6 @@ func (m *Model) sets(s *parser.Scenario, c *Create, fail func(int, string, ...an
 			fail(line.Line, "%v", err)
 		case f.Unique || f.Name == m.SignIn.SignIn:
 			fail(line.Line, "%q must stay different for each %s, so it cannot be set here", f.Name, m.SignIn.Name)
-		case slices.ContainsFunc(m.SignIn.Log, func(l Logged) bool { return l.Name == f.Name }):
-			fail(line.Line, "%q keeps a history, which is not recorded here yet", f.Name)
 		case slices.ContainsFunc(c.Sets, func(x SetValue) bool { return x.Field.Name == f.Name }):
 			fail(line.Line, "%q is set twice", f.Name)
 		default:

@@ -23,6 +23,8 @@ type Model struct {
 	Pairings   []*Pairing   // added by AddScenarios
 	Enrolments []*Enrolment // added by AddScenarios
 	Keeps      []*Keep      // rules the database keeps
+	Selves     []ManyToMany // an entity's links to itself, as pairs
+	Guards     []*Guard     // rules about links between records of one kind
 	Singles    []*Single    // added by AddScenarios
 	Rosters    []*Roster    // added by AddScenarios
 	Warnings   []string     // risky but allowed, added by AddScenarios
@@ -113,6 +115,8 @@ type pair struct{ from, to string }
 
 type builder struct {
 	keeps    []*Keep
+	guards   []*Guard
+	selves   map[string]ManyToMany
 	entities map[string]*Entity
 	plurals  map[string]string // plural name to entity name
 	one      map[pair][]claim  // "from has one to", once per link name
@@ -135,6 +139,7 @@ func Build(files []*parser.File) (*Model, []string, error) {
 		many:     map[pair]claim{},
 		links:    map[pair]bool{},
 		carried:  map[pair]ManyToMany{},
+		selves:   map[string]ManyToMany{},
 	}
 	b.addEntities(files)
 	b.addRelations(files)
@@ -185,6 +190,9 @@ func (b *builder) addEntities(files []*parser.File) {
 				continue
 			}
 			names[field.Name] = true
+			if len(field.BothWays) > 0 {
+				b.fail(at, `"(both ways)" only works where an entity links to itself`)
+			}
 			b.checkLimits(at, &field)
 			if field.Default != nil && field.Type == "enums" && !slices.Contains(field.Values, *field.Default) {
 				b.fail(at, "the default %q is not one of the values of %q", *field.Default, field.Name)
@@ -235,8 +243,9 @@ func (b *builder) addRelations(files []*parser.File) {
 			if !ok {
 				continue
 			}
-			if target == f.Entity {
-				b.fail(at, "an entity cannot relate to itself yet")
+			// The first record of its kind has nothing to link to.
+			if target == f.Entity && !r.Optional {
+				b.fail(at, `a link from entity.%s to itself must say "may have"`, f.Entity)
 				continue
 			}
 			key := pair{f.Entity, target}
@@ -272,11 +281,13 @@ func (b *builder) resolve() {
 		claims := b.one[key]
 		c := claims[0]
 		back := pair{key.to, key.from}
-		if other, ok := b.many[key]; ok {
+		// A link to itself may sit beside pairs of the same kind.
+		self := key.from == key.to
+		if other, ok := b.many[key]; ok && !self {
 			b.fail(c.at, `contradicts "has many" at %s`, other.at)
 			continue
 		}
-		if other, ok := b.one[back]; ok {
+		if other, ok := b.one[back]; ok && !self {
 			// Report the pair once, not from both sides.
 			if key.from < key.to {
 				b.fail(c.at, "one-to-one is not supported yet, see %s", other[0].at)
@@ -294,6 +305,12 @@ func (b *builder) resolve() {
 	for _, key := range sortedPairs(b.many) {
 		c := b.many[key]
 		back := pair{key.to, key.from}
+		if key.from == key.to {
+			b.carry(key, c, claim{})
+			b.selves[key.from] = b.carried[key]
+			delete(b.carried, key)
+			continue
+		}
 		if other, ok := b.many[back]; ok {
 			if key.from < key.to {
 				b.links[key] = true
@@ -336,6 +353,9 @@ func (b *builder) carry(key pair, first, second claim) {
 	}
 	link := ManyToMany{A: key.from, B: key.to, Path: strings.TrimSuffix(said.at, fmt.Sprintf(":%d", said.Line))}
 	seen := map[string]bool{key.from + "-id": true, key.to + "-id": true}
+	if key.from == key.to {
+		seen["other-"+key.from+"-id"] = true
+	}
 	for _, field := range said.With {
 		at := fmt.Sprintf("%s:%d", link.Path, field.Line)
 		if seen[field.Name] {
@@ -345,6 +365,9 @@ func (b *builder) carry(key pair, first, second claim) {
 		seen[field.Name] = true
 		if field.Unique {
 			b.fail(at, `"unique" is not supported after "with" yet`)
+		}
+		if len(field.BothWays) > 0 && key.from != key.to {
+			b.fail(at, `"(both ways)" only works where an entity links to itself`)
 		}
 		b.checkLimits(at, &field)
 		if field.Default != nil && field.Type == "enums" && !slices.Contains(field.Values, *field.Default) {
@@ -402,7 +425,7 @@ func fits(f parser.Field, value string) error {
 func (b *builder) requireMany() {
 	for _, key := range sortedPairs(b.many) {
 		c := b.many[key]
-		if c.Optional || b.links[key] || b.links[pair{key.to, key.from}] {
+		if key.from == key.to || c.Optional || b.links[key] || b.links[pair{key.to, key.from}] {
 			continue
 		}
 		child := b.entities[key.to]
@@ -478,6 +501,10 @@ func (b *builder) addRules(files []*parser.File) {
 				continue
 			}
 			names[r.Name] = true
+			if r.Loops || r.Linked {
+				b.guard(f.Path, at, e, r)
+				continue
+			}
 			if r.Group != "" {
 				b.keep(f.Path, at, e, r)
 				continue
@@ -541,7 +568,7 @@ func (b *builder) addRules(files []*parser.File) {
 }
 
 func (b *builder) model() *Model {
-	m := &Model{Keeps: b.keeps}
+	m := &Model{Keeps: b.keeps, Guards: b.guards}
 	for _, e := range b.entities {
 		if e.SignIn != "" {
 			m.SignIn = e
@@ -550,6 +577,12 @@ func (b *builder) model() *Model {
 		m.Entities = append(m.Entities, e)
 	}
 	slices.SortFunc(m.Entities, func(x, y *Entity) int { return cmp.Compare(x.Name, y.Name) })
+	for _, e := range m.Entities {
+		if pairs, ok := b.selves[e.Name]; ok {
+			pairs.A, pairs.B = e.Name, e.Name
+			m.Selves = append(m.Selves, pairs)
+		}
+	}
 	for _, key := range sortedPairs(b.links) {
 		link := b.carried[key]
 		link.NeedA = !b.many[key].Optional

@@ -31,8 +31,5 @@ func (s *TaskService) deleteTask(ctx context.Context, id int64, currentUserID in
 			return domain.Forbidden("You do not have permission to delete this task.")
 		}
 	}
-	if err := s.logDeletion(ctx, id, currentUserID); err != nil {
-		return err
-	}
 	return s.store.Delete(ctx, id)
 }
