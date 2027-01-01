@@ -53,7 +53,7 @@ func lists(m *model.Model, byName map[string]*model.Entity, get func(*model.Enti
 			out.Outputs = append(out.Outputs, stored)
 			out.Dates = out.Dates || stored.Kind == "date" || stored.Kind == "datetime"
 		}
-		for _, f := range e.Fields {
+		for _, f := range shown(e.Fields) {
 			add(ident(f.Name), newInput(f))
 		}
 		for _, r := range e.References {

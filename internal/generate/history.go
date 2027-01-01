@@ -243,6 +243,22 @@ func hasHistory(m *model.Model) bool {
 }
 
 var historySource = replaceTildes(`
+{{define "secret"}}package domain
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+)
+
+// NewSecret makes a random value and returns only its hash.
+// Nothing can send the value itself yet, so it is not kept.
+func NewSecret() string {
+	sum := sha256.Sum256([]byte(rand.Text()))
+	return hex.EncodeToString(sum[:])
+}
+{{end}}
+
 {{define "actor"}}package domain
 
 import "context"

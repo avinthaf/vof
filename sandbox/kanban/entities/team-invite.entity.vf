@@ -1,0 +1,8 @@
+one entity.team-invite has
+    email as email,
+    team-role as enums "admin", "member" with default "member",
+    one entity.team,
+    one entity.user with fieldname sent-by,
+    unique token as secret,
+    expires-at as datetime with default 7 days from now
+one entity.team-invite may have accepted-at as datetime

@@ -97,7 +97,7 @@ func migrate(out string, m *model.Model, module string, log io.Writer) error {
 			return err
 		}
 		old, err := os.ReadFile(filepath.Join(out, generate.MigrationFile))
-		if err != nil || len(h.migrations) > 1 || !bytes.Equal(old, files[generate.MigrationFile]) {
+		if err != nil || len(h.migrations) > 1 || !sameText(old, files[generate.MigrationFile]) {
 			return fmt.Errorf("there is no %s, so voc cannot tell what the database looks like.\n"+
 				"Build once from the .vf files that made your migrations", generate.SnapshotFile)
 		}

@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"vof/internal/model"
 	"vof/internal/parser"
 )
 
 var sqlTypes = map[string]string{
-	"text": "text", "email": "text", "number": "bigint",
+	"secret": "text", "text": "text", "email": "text", "number": "bigint",
 	"date": "date", "datetime": "timestamptz", "yes-no": "boolean", "decimal": "numeric",
 	"enums": "text", "time": "interval",
 }
@@ -275,6 +276,11 @@ func SchemaOf(m *model.Model) *Schema {
 	return s
 }
 
+// interval writes a length of time in hours, which no clock change alters.
+func interval(d time.Duration) string {
+	return fmt.Sprintf("interval '%d minutes'", int(d/time.Minute))
+}
+
 // fieldColumn describes the column of one field.
 func fieldColumn(f parser.Field, owner string) Column {
 	c := Column{Name: ident(f.Name), Label: owner + "." + f.Name, Type: sqlTypes[f.Type], NotNull: !f.Optional}
@@ -285,6 +291,9 @@ func fieldColumn(f parser.Field, owner string) Column {
 		c.Default = quoteSQL(*f.Default)
 		if f.Type == "datetime" {
 			c.Default = "now()"
+			if f.Ahead > 0 {
+				c.Default += " + " + interval(f.Ahead)
+			}
 		}
 	}
 	if f.Type == "enums" {

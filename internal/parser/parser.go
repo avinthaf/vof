@@ -8,13 +8,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const suffix = ".entity.vf"
 
 var (
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-	types       = []string{"text", "number", "decimal", "date", "datetime", "yes-no", "email", "enums", "time-dd:hh:mm"}
+	types       = []string{"text", "number", "decimal", "date", "datetime", "yes-no", "email", "enums", "time-dd:hh:mm", "secret"}
 	reserved    = []string{"one", "the", "has", "have", "may", "many", "unique",
 		"as", "with", "at", "and", "no", "its", "id", "authenticates"}
 )
@@ -480,6 +481,32 @@ func (p *sentence) newLine() bool {
 	return p.pos > 0 && p.pos < len(p.tokens) && p.tokens[p.pos].line > p.tokens[p.pos-1].line
 }
 
+// The units of "<n> days from now".
+var units = map[string]time.Duration{
+	"minute": time.Minute, "hour": time.Hour, "day": 24 * time.Hour, "week": 7 * 24 * time.Hour,
+}
+
+// fromNow reads: <n> minutes|hours|days|weeks from now
+func (p *sentence) fromNow(f *Field, n int) error {
+	if f.Type != "datetime" {
+		return p.fail(`"from now" only works on datetime fields`)
+	}
+	if n < 1 || n > 10000 {
+		return p.fail("expected a number from 1 to 10000")
+	}
+	p.pos++
+	unit, ok := units[strings.TrimSuffix(p.peek(), "s")]
+	if !ok {
+		return p.fail(`expected "minutes", "hours", "days" or "weeks"`)
+	}
+	p.pos++
+	if !p.accept("from", "now") {
+		return p.fail(`expected "from now"`)
+	}
+	f.Default, f.Ahead = new("now"), time.Duration(n)*unit
+	return nil
+}
+
 // field reads: [unique] <name> [as <type>] [with <limit> [and <limit>]]
 func (p *sentence) field(optional bool) (Field, error) {
 	f := Field{Type: "text", Optional: optional, Unique: p.accept("unique")}
@@ -507,7 +534,21 @@ func (p *sentence) field(optional bool) (Field, error) {
 		}
 	}
 
+	// The app makes a secret itself, so there is nothing else to say about it.
+	if f.Type == "secret" {
+		if optional {
+			return f, p.fail(`a secret must be stated with "has"`)
+		}
+		if p.peek() == "with" {
+			return f, p.fail("a secret takes no default or limits")
+		}
+		return f, nil
+	}
+
 	if p.accept("with", "default") {
+		if n, err := strconv.Atoi(p.peek()); err == nil {
+			return f, p.fromNow(&f, n)
+		}
 		if p.peek() == "now" {
 			if f.Type != "datetime" {
 				return f, p.fail(`"now" only works on datetime fields`)

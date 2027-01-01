@@ -363,6 +363,9 @@ func (b *builder) carry(key pair, first, second claim) {
 			continue
 		}
 		seen[field.Name] = true
+		if field.Type == "secret" {
+			b.fail(at, `a secret after "with" is not supported yet`)
+		}
 		if field.Unique {
 			b.fail(at, `"unique" is not supported after "with" yet`)
 		}

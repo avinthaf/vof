@@ -182,7 +182,7 @@ func react(m *model.Model, stores map[string]*store, byName map[string]*model.En
 
 		// Fields the file leaves alone still get their defaults.
 		for _, f := range create.Fields {
-			if f.Default == nil || slices.ContainsFunc(r.Values, func(v model.Value) bool {
+			if newInput(f).Default == "" || slices.ContainsFunc(r.Values, func(v model.Value) bool {
 				return v.Field != nil && v.Field.Name == f.Name
 			}) {
 				continue

@@ -2,8 +2,15 @@
 # The tables come from your entity files. Only positions are kept here.
 
 board at 420 0
-board+user at 780 603
-notification at 875 -51
-task at 921 138
-team at 4 -23
+board+user at 840 812
+invite at 840 0
+notification at 840 278
+task at 840 468
+task+task at 1260 0
+task_logs at 0 666
+team at 0 0
 user at 420 190
+user@system at 0 1032
+user_logs at 0 300
+vof_outbox at 0 0
+vof_sessions at 420 0

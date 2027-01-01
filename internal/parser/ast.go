@@ -1,6 +1,8 @@
 // Package parser reads VOF entity files.
 package parser
 
+import "time"
+
 // File is one parsed entity file.
 type File struct {
 	Path      string
@@ -59,6 +61,7 @@ type Field struct {
 	Values   []string // the choices of an enum
 	BothWays []string // choices that read the same from either end
 	Default  *string
+	Ahead    time.Duration // added to a "now" default
 	Line     int
 }
 

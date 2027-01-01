@@ -138,6 +138,8 @@ func (l *List) order(path parser.Path) error {
 	switch {
 	case i < 0:
 		return fmt.Errorf("entity.%s has no field %q", e.Name, path.Names[0])
+	case e.Fields[i].Type == "secret":
+		return fmt.Errorf("ordering by the secret %q is not possible", path.Names[0])
 	case e.Fields[i].Optional:
 		return fmt.Errorf("ordering by the optional field %q is not supported yet", path.Names[0])
 	}

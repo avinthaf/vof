@@ -34,7 +34,7 @@ func singleOf(m *model.Model, module string, s *model.Single) *singleData {
 		d.Outputs = append(d.Outputs, stored)
 		d.Dates = d.Dates || stored.Kind == "date" || stored.Kind == "datetime"
 	}
-	for _, f := range e.Fields {
+	for _, f := range shown(e.Fields) {
 		add(ident(f.Name), newInput(f))
 	}
 	for _, r := range e.References {

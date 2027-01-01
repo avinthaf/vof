@@ -348,7 +348,9 @@ func (m *Model) addUpdate(s *parser.Scenario, updated map[string]string, fail fu
 
 	var every []string
 	for _, f := range e.Fields {
-		every = append(every, f.Name)
+		if f.Type != "secret" {
+			every = append(every, f.Name)
+		}
 	}
 	for _, r := range e.References {
 		every = append(every, r.Name)
@@ -587,6 +589,10 @@ func (c *Create) inputs(line parser.CreateLine, fail func(string, ...any)) {
 		delete(listed, f.Name)
 		hasFallback := f.Optional || f.Default != nil
 		switch {
+		case f.Type == "secret":
+			if ok {
+				fail("the caller never sends %q: the app makes it", f.Name)
+			}
 		case every:
 			c.Fields = append(c.Fields, Field{f, "", hasFallback})
 		case ok:

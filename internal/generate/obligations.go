@@ -213,6 +213,9 @@ func obligations(m *model.Model) *ledger {
 			if f.Default != nil {
 				l.need(id("create", n, "default", f.Name), at(e.Path, f.Line), "%s: %s starts as %s", n, f.Name, *f.Default)
 			}
+			if f.Type == "secret" {
+				l.need(id("create", n, "secret", f.Name), at(e.Path, f.Line), "%s: %s is made by the app and stored hashed", n, f.Name)
+			}
 		}
 		for _, link := range c.References {
 			sent[link.Name] = true
@@ -440,6 +443,20 @@ func (l *ledger) unused(m *model.Model, entity map[string]*model.Entity) {
 		for _, v := range r.Values {
 			written[r.Create.Name+"."+v.Name()] = true
 		}
+	}
+	// The app writes a secret itself, whenever it makes the record.
+	made := func(e *model.Entity) {
+		for _, f := range e.Fields {
+			if f.Type == "secret" {
+				written[e.Name+"."+f.Name] = true
+			}
+		}
+	}
+	for _, c := range m.Creates {
+		made(c.Entity)
+	}
+	for _, r := range m.Reactions {
+		made(r.Create)
 	}
 	for _, e := range m.Entities {
 		for _, f := range e.Fields {

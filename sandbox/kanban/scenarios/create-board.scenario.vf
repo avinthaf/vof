@@ -1,11 +1,10 @@
-check current entity.user has one entity.team
-check current entity.user has team-role "admin"
-    or no entity.user has team-role "admin" in entity.team
+check(CHECK-TEAM-MEMBER)
+check(CHECK-TEAM-ADMIN)
 create one entity.board with title, description?
 then link entity.board to current entity.team
 then link entity.board to current entity.user with role "admin"
-otherwise fail with "Join a team first"
-otherwise fail with "You need to be a team admin"
+otherwise(CHECK-TEAM-MEMBER) fail with "Join a team first"
+otherwise(CHECK-TEAM-ADMIN) fail with "You need to be a team admin"
 
 # Here there is no junction table. The user entity has a column called team-role
 # The compiler will check if there are any user entities that have this team-id and if any of them

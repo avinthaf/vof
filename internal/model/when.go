@@ -67,6 +67,9 @@ func (m *Model) source(path parser.Path, on *Entity) (Source, error) {
 		if len(path.Names) > 1 {
 			return out, fmt.Errorf("%s: %q is not a link", path, name)
 		}
+		if on.Fields[i].Type == "secret" {
+			return out, fmt.Errorf("%s: a secret cannot be copied", path)
+		}
 		out.Field = &on.Fields[i]
 		return out, nil
 	}
@@ -153,7 +156,7 @@ func (m *Model) addReaction(s *parser.Scenario, fail func(int, string, ...any)) 
 	}
 
 	for _, f := range create.Fields {
-		if !set[f.Name] && !f.Optional && f.Default == nil {
+		if !set[f.Name] && !f.Optional && f.Default == nil && f.Type != "secret" {
 			fail(w.Line, "nothing sets the required field %q of entity.%s", f.Name, create.Name)
 		}
 		if f.Unique && set[f.Name] {
@@ -206,6 +209,9 @@ func (m *Model) value(a parser.Assign, r *Reaction, source func(parser.Path) Sou
 	}
 	out.Field = &create.Fields[i]
 	f := out.Field
+	if f.Type == "secret" {
+		return out, fmt.Errorf("nothing sets %q: the app makes it", f.Name)
+	}
 	if f.AtLeast != nil {
 		return out, fmt.Errorf("%q has an \"at least\" limit, which is not checked here yet", f.Name)
 	}

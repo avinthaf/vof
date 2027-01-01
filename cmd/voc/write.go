@@ -23,7 +23,7 @@ func write(out string, files map[string][]byte) error {
 			changed = append(changed, path)
 		case err != nil:
 			return err
-		case bytes.Equal(old, content) || path == generate.ModFile:
+		case sameText(old, content) || path == generate.ModFile:
 			// go.mod belongs to you once it exists.
 		case path == generate.MigrationFile:
 			return fmt.Errorf("%s already exists and the model has changed.\n"+
@@ -94,4 +94,10 @@ func leftovers(out string, files map[string][]byte) ([]string, error) {
 		}
 	}
 	return stale, nil
+}
+
+// sameText compares two files. A migration made before the header still matches.
+func sameText(a, b []byte) bool {
+	header := []byte(generate.SQLHeader)
+	return bytes.Equal(bytes.TrimPrefix(a, header), bytes.TrimPrefix(b, header))
 }

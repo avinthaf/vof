@@ -64,6 +64,11 @@ export function Board({ boardId, tasks, users, me }: {
                     <span className="mt-1 block text-xs text-slate-500">
                       {t.priority} · {name(t.assigneeId)}{t.dueDate && ` · due ${t.dueDate}`}
                     </span>
+                    {t.parentId && (
+                      <span className="mt-1 block text-xs text-slate-400">
+                        Part of {tasks.find((p) => p.id === t.parentId)?.title ?? `task ${t.parentId}`}
+                      </span>
+                    )}
                   </button>
                 </li>
               ))}
@@ -86,7 +91,7 @@ export function Board({ boardId, tasks, users, me }: {
               onDone={close}
             >
               {open === 'new' && <input type="hidden" name="boardId" value={boardId} />}
-              <TaskFields task={open === 'new' ? undefined : open} users={users} />
+              <TaskFields task={open === 'new' ? undefined : open} users={users} tasks={tasks} />
             </ActionForm>
             {open !== 'new' && open.reporterId === me && (
               <button className={`${quiet} text-red-600`} onClick={() => remove(open.id)}>Delete task</button>

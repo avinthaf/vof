@@ -479,6 +479,21 @@ var extras = map[string]map[string]string{
 		"update-user.scenario.vf": "check entity.user belongs to current entity.user via entity.user.manager\n" +
 			"update entity.user with manager\notherwise fail with \"Not your report.\"\n",
 	},
+	"invites": {
+		"user.entity.vf": "one entity.user has unique email as email\none entity.user authenticates with email and password\n",
+		"invite.entity.vf": "one entity.invite has\n    email as email,\n    one entity.user with fieldname sent-by,\n" +
+			"    unique token as secret,\n    expires-at as datetime with default 7 days from now\n" +
+			"one entity.invite may have\n    remind-at as datetime with default 12 hours from now,\n" +
+			"    closes-at as datetime with default 2 weeks from now,\n    accepted-at as datetime\n",
+		"receipt.entity.vf": "one entity.receipt has code as secret, due-at as datetime with default 30 minutes from now, sent-to\n",
+		"create-invite.scenario.vf": "create one entity.invite with email, remind-at?\n" +
+			"then link current entity.user to entity.invite via entity.invite.sent-by\n",
+		"update-invite.scenario.vf": "check entity.invite belongs to current entity.user via entity.invite.sent-by\n" +
+			"update entity.invite with email, accepted-at\notherwise fail with \"Not yours.\"\n",
+		"view-invites.scenario.vf": "get entity.invites for current entity.user via entity.invite.sent-by\n",
+		"create-invite-receipt.scenario.vf": "when entity.invite.accepted-at is set\nthen create entity.receipt with\n" +
+			"    sent-to = entity.invite.email\n",
+	},
 	"chains": {
 		"user.entity.vf": "one entity.user has unique email as email\none entity.user authenticates with email and password\n",
 		"step.entity.vf": "one entity.step has name\n" +

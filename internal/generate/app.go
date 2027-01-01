@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"vof/internal/model"
 	"vof/internal/parser"
@@ -443,8 +444,10 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			stored := newInput(f)
 			i := slices.IndexFunc(c.Fields, func(x model.Field) bool { return x.Name == f.Name })
 			if i < 0 {
-				out.Outputs = append(out.Outputs, stored)
-				if f.Default != nil {
+				if f.Type != "secret" { // never sent back
+					out.Outputs = append(out.Outputs, stored)
+				}
+				if stored.Default != "" {
 					value := stored.Default
 					if f.Optional {
 						value = "new(" + value + ")"
@@ -599,7 +602,7 @@ func collect(m *model.Model) ([]*store, []*reaction) {
 			out.Times = out.Times || stored.Formatted()
 			return true
 		}
-		for _, f := range e.Fields {
+		for _, f := range shown(e.Fields) {
 			stored := newInput(f)
 			if !column(f.Name, ident(f.Name), stored) || !f.Unique {
 				continue
@@ -790,9 +793,24 @@ func newInput(f parser.Field) input {
 		in.Default = fmt.Sprintf("%q", *f.Default)
 		if f.Type == "datetime" {
 			in.Default = "time.Now()"
+			if f.Ahead > 0 {
+				in.Default += fmt.Sprintf(".Add(%d * time.Minute)", int(f.Ahead/time.Minute))
+			}
 		}
 	}
+	if f.Type == "secret" {
+		in.Default = "domain.NewSecret()"
+	}
 	return in
+}
+
+// shown leaves out secrets, which are stored and never read back.
+func shown(fields []parser.Field) []parser.Field {
+	return slices.DeleteFunc(slices.Clone(fields), func(f parser.Field) bool { return f.Type == "secret" })
+}
+
+func hasSecret(m *model.Model) bool {
+	return slices.ContainsFunc(m.Entities, func(e *model.Entity) bool { return len(shown(e.Fields)) < len(e.Fields) })
 }
 
 // app adds the layers that serve the create scenarios.
@@ -870,6 +888,9 @@ func app(m *model.Model, module string, files map[string][]byte) error {
 		shared["internal/domain/vof_actor_gen.go"] = "actor"
 	}
 	shared["internal/dal/vof_connect_gen.go"] = "dal-connect"
+	if hasSecret(m) {
+		shared["internal/domain/vof_secret_gen.go"] = "secret"
+	}
 	for _, r := range data.Reactions {
 		value := struct {
 			*reaction

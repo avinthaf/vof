@@ -344,6 +344,13 @@ func (w *writer) create(c *model.Create) {
 				add(empty(e, "made.id()", ident(f.Name)), key("omitted", f.Name))
 			}
 		}
+		// The app makes secrets, and keeps only a hash.
+		for _, f := range e.Fields {
+			if f.Type == "secret" {
+				add(fmt.Sprintf("a.expectCount(1, \"SELECT count(*) FROM %s WHERE id = $1 AND %s ~ '^[0-9a-f]{64}$'\", made.id())",
+					ident(e.Plural), ident(f.Name)), key("secret", f.Name))
+			}
+		}
 		// Fields the caller cannot send still get their default.
 		for _, f := range e.Fields {
 			if f.Default != nil && !slices.ContainsFunc(c.Fields, func(x model.Field) bool { return x.Name == f.Name }) {
@@ -576,9 +583,13 @@ func (w *writer) create(c *model.Create) {
 }
 
 func defaultIs(e *model.Entity, f parser.Field) string {
-	if f.Type == "datetime" { // "now"
-		return fmt.Sprintf("a.expectCount(1, \"SELECT count(*) FROM %s WHERE id = $1 AND %s > now() - interval '1 minute'\", made.id())",
-			ident(e.Plural), ident(f.Name))
+	if f.Type == "datetime" { // "now", or a while after it
+		due := "now()"
+		if f.Ahead > 0 {
+			due += " + " + interval(f.Ahead)
+		}
+		return fmt.Sprintf("a.expectCount(1, \"SELECT count(*) FROM %s WHERE id = $1 AND %s > %s - interval '1 minute' AND %s < %s + interval '1 minute'\", made.id())",
+			ident(e.Plural), ident(f.Name), due, ident(f.Name), due)
 	}
 	return columnIs(e, "made.id()", f, strconv.Quote(*f.Default))
 }

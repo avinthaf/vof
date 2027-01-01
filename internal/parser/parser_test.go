@@ -3,6 +3,7 @@ package parser
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEntityWording(t *testing.T) {
@@ -118,6 +119,30 @@ func TestRules(t *testing.T) {
 	for _, src := range []string{"(A)", "check a belongs to the entity.team", "otherwise fail with \"no\""} {
 		if _, err := Parse("task.entity.vf", src); err == nil {
 			t.Errorf("%q: no error", src)
+		}
+	}
+}
+
+func TestSecretsAndFromNow(t *testing.T) {
+	f, err := Parse("invite.entity.vf", "one entity.invite has\n    unique token as secret,\n"+
+		"    expires-at as datetime with default 7 days from now")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Fields[0].Type != "secret" || !f.Fields[0].Unique || f.Fields[1].Ahead != 7*24*time.Hour {
+		t.Errorf("fields: got %+v", f.Fields)
+	}
+	for line, want := range map[string]string{
+		"may have token as secret":                          `must be stated with "has"`,
+		"has token as secret with at most 10 characters":    "takes no default or limits",
+		"has due as date with default 1 day from now":       "only works on datetime",
+		"has due as datetime with default 0 days from now":  "from 1 to 10000",
+		"has due as datetime with default 1 year from now":  `expected "minutes"`,
+		"has due as datetime with default 1 day after that": `expected "from now"`,
+	} {
+		_, err := Parse("invite.entity.vf", "one entity.invite "+line)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", line, err, want)
 		}
 	}
 }

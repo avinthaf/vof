@@ -37,6 +37,8 @@ export async function signUp(_: Result, form: FormData): Promise<Result> {
   const password = String(form.get('password') ?? '');
   const reply = await call('POST', '/users', { name: text(form, 'name'), email, password });
   if (!reply.ok) return { error: reply.error };
+  // Admins add people by ID, and only sign-up tells us ours.
+  (await cookies()).set('uid', `${reply.data.id}:${email.toLowerCase()}`, cookieOptions);
   return startSession(email, password);
 }
 
@@ -60,6 +62,14 @@ export async function createTeam(_: Result, form: FormData) {
   return send('POST', '/teams', { name: text(form, 'name') });
 }
 
+// addTeammate adds someone to the team, or changes their team role.
+export async function addTeammate(_: Result, form: FormData) {
+  return send('POST', '/team/users', {
+    userId: Number(form.get('userId')),
+    newRole: text(form, 'newRole'),
+  });
+}
+
 export async function createBoard(_: Result, form: FormData) {
   const description = text(form, 'description');
   return send('POST', '/boards', { title: text(form, 'title'), ...(description ? { description } : {}) });
@@ -73,12 +83,20 @@ export async function addMember(_: Result, form: FormData) {
   });
 }
 
-const fields = ['title', 'description', 'status', 'priority', 'estimate', 'dueDate', 'assigneeId', 'boardId'];
+const fields = ['title', 'description', 'status', 'priority', 'estimate', 'dueDate', 'assigneeId', 'boardId', 'parentId'];
 
 function value(key: string, raw: string) {
   if (raw === '') return null;
   if (key === 'estimate') return toApi(raw);
-  return key === 'assigneeId' || key === 'boardId' ? Number(raw) : raw;
+  return ['assigneeId', 'boardId', 'parentId'].includes(key) ? Number(raw) : raw;
+}
+
+// addLink adds the link fields. The API refuses one without the other.
+function addLink(body: Record<string, unknown>, form: FormData) {
+  const other = text(form, 'otherTaskId');
+  const relationship = text(form, 'newRelationship');
+  if (other) body.otherTaskId = Number(other);
+  if (relationship) body.newRelationship = relationship;
 }
 
 // badEstimate explains an estimate we can't read.
@@ -96,6 +114,7 @@ export async function createTask(_: Result, form: FormData) {
     const raw = text(form, key);
     if (raw !== '') body[key] = value(key, raw);
   }
+  addLink(body, form);
   return send('POST', '/tasks', body);
 }
 
@@ -111,6 +130,7 @@ export async function updateTask(_: Result, form: FormData) {
       body[key] = value(key, raw);
     }
   }
+  addLink(body, form);
   if (Object.keys(body).length === 0) return { error: '', done: Date.now() };
   return send('PATCH', `/tasks/${Number(form.get('id'))}`, body);
 }

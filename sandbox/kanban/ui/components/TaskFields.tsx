@@ -5,7 +5,8 @@ import { input } from './ui';
 export const statuses = ['todo', 'in-progress', 'complete', 'archived'];
 
 // TaskFields lists the inputs. With a task, it also remembers the old values.
-export function TaskFields({ task, users }: { task?: Task; users: User[] }) {
+export function TaskFields({ task, users, tasks }: { task?: Task; users: User[]; tasks: Task[] }) {
+  const others = tasks.filter((t) => t.id !== task?.id);
   const old = {
     title: task?.title ?? '',
     description: task?.description ?? '',
@@ -14,6 +15,7 @@ export function TaskFields({ task, users }: { task?: Task; users: User[] }) {
     assigneeId: String(task?.assigneeId ?? ''),
     dueDate: task?.dueDate ?? '',
     estimate: task?.estimate ? toShort(task.estimate) : '',
+    parentId: String(task?.parentId ?? ''),
   };
   return (
     <>
@@ -49,6 +51,29 @@ export function TaskFields({ task, users }: { task?: Task; users: User[] }) {
       <label className="block text-sm">Estimate
         <input name="estimate" placeholder="1h33m" defaultValue={old.estimate} className={input} />
       </label>
+      <label className="block text-sm">Parent task
+        <select name="parentId" defaultValue={old.parentId} className={input}>
+          <option value="">None</option>
+          {others.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+        </select>
+      </label>
+      <fieldset className="grid grid-cols-2 gap-3">
+        <legend className="text-sm font-medium">Link another task</legend>
+        <label className="block text-sm">This task
+          <select name="newRelationship" defaultValue="" className={input}>
+            <option value="">No link</option>
+            <option value="blocks">blocks</option>
+            <option value="relates-to">relates to</option>
+          </select>
+        </label>
+        <label className="block text-sm">Other task
+          <select name="otherTaskId" defaultValue="" className={input}>
+            <option value="">None</option>
+            {others.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+          </select>
+        </label>
+        <p className="col-span-2 text-xs text-slate-500">Saved links can’t be listed or removed yet.</p>
+      </fieldset>
     </>
   );
 }

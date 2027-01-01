@@ -132,7 +132,7 @@ func Migration(old, new *Schema, answers []Answer) (string, []Risk, error) {
 		back = "-- Removed data does not come back.\n" + back
 	}
 	slices.Reverse(down)
-	return "-- +goose Up\n" + forward + "\n-- +goose Down\n" + back + strings.Join(down, ""), nil, nil
+	return SQLHeader + "-- +goose Up\n" + forward + "\n-- +goose Down\n" + back + strings.Join(down, ""), nil, nil
 }
 
 func find[T any](list []T, name string, of func(T) string) (T, bool) {

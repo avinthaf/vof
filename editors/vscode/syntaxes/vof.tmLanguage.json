@@ -28,7 +28,7 @@
     },
     {
       "name": "storage.type.vof",
-      "match": "(?<=\\bas )(text|number|decimal|date|datetime|yes-no|email|enums|time-dd:hh:mm)(?![\\w-])"
+      "match": "(?<=\\bas )(text|number|decimal|date|datetime|yes-no|email|enums|time-dd:hh:mm|secret)(?![\\w-])"
     },
     {
       "match": "(?<![\\w.-])(when|check|then|otherwise|do nothing|is set|is not|is|limit to|starting after|updates in|creation|deletion|order by|descending|ascending|for)(?:(\\()([^)]*)(\\)))?(?![\\w-])",
@@ -65,7 +65,7 @@
     },
     {
       "name": "meta.glue.vof",
-      "match": "(?<![\\w.-])(one|other|the|to|via|and|as|its|from|characters|set)(?![\\w-])"
+      "match": "(?<![\\w.-])(one|other|the|to|via|and|as|its|from|now|minutes?|hours?|days?|weeks?|characters|set)(?![\\w-])"
     },
     {
       "name": "constant.numeric.vof",

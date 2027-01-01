@@ -34,7 +34,7 @@ func rosterOf(m *model.Model, module string, r *model.Roster) *rosterData {
 		d.Outputs = append(d.Outputs, stored)
 		d.Dates = d.Dates || stored.Kind == "date" || stored.Kind == "datetime"
 	}
-	for _, f := range e.Fields {
+	for _, f := range shown(e.Fields) {
 		add("m."+ident(f.Name), newInput(f))
 	}
 	for _, link := range e.References {

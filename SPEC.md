@@ -157,6 +157,7 @@ A field is text unless you give a type **(proposed)**.
 | `email` | `string`, format checked | `varchar(254)` |
 | `enums` | `string` **(proposed)** | `text` with a `CHECK` **(proposed)** |
 | `time-dd:hh:mm` | `time.Duration` **(proposed)** | `interval` **(proposed)** |
+| `secret` | `string`, the hash | `text` |
 
 A `decimal` is sent as text, like `"12.50"`, so no precision is lost. A JSON number is refused.
 
@@ -206,6 +207,14 @@ The app's clock sets it. A caller who may send the field can override it.
 
 To stop that, leave it out of `with` on `create` and `update`.
 
+A `datetime` can also default to a time after the record is saved:
+
+```
+expires-at as datetime with default 7 days from now
+```
+
+Use `minutes`, `hours`, `days` or `weeks`. A day is always 24 hours.
+
 A required field with a default may be left out of `with`.
 
 If `with` lists it without `?`, the caller must send it.
@@ -219,6 +228,20 @@ one entity.user has name with at least 2 and at most 100 characters
 ```
 
 `at least` sets a minimum **(proposed)**.
+
+### Secrets
+
+```
+unique token as secret
+```
+
+The app makes a random value when it creates the record. It stores only a SHA-256 hash.
+
+A secret is never in a reply. Naming one in `with`, a log or a copied value is a build error.
+
+A secret must be stated with `has`. It takes no default or limits.
+
+The random value itself is not kept. Sending it in a link is not built yet.
 
 ### Unique fields
 

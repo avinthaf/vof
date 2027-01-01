@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { addMember, createBoard } from '@/app/actions';
-import type { User } from '@/lib/api';
+import type { Member, User } from '@/lib/api';
 import { ActionForm } from './ActionForm';
 import { input, quiet } from './ui';
 
@@ -20,7 +20,11 @@ export function NewBoardForm({ onDone }: { onDone?: () => void }) {
 }
 
 // BoardTools opens the "new board" and "add member" dialogs.
-export function BoardTools({ boardId, users }: { boardId: number; users: User[] }) {
+export function BoardTools({ boardId, users, members }: {
+  boardId: number;
+  users: User[];
+  members: Member[];
+}) {
   const [open, setOpen] = useState<'board' | 'member' | null>(null);
   const [saved, setSaved] = useState('');
   const show = (which: 'board' | 'member') => {
@@ -52,6 +56,9 @@ export function BoardTools({ boardId, users }: { boardId: number; users: User[] 
                 }}
               >
                 <input type="hidden" name="boardId" value={boardId} />
+                <ul aria-label="Board members" className="text-sm text-slate-600">
+                  {members.map((m) => <li key={m.id}>{m.name} · {m.role}</li>)}
+                </ul>
                 <label className="block text-sm">Teammate
                   <select name="userId" className={input}>
                     {users.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.email})</option>)}

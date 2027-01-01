@@ -16,9 +16,12 @@ export type Task = {
   assigneeId: number | null;
   reporterId: number;
   boardId: number;
+  parentId: number | null;
 };
 export type BoardInfo = { id: number; title: string; description: string | null; teamId: number };
-export type User = { id: number; name: string; email: string; teamId: number | null };
+export type User = { id: number; name: string; email: string; teamId: number | null; teamRole: string };
+// role is the person's role on one board.
+export type Member = User & { role: string };
 export type Notification = { id: number; title: string; createdAt: string };
 export type Page<T> = { items: T[]; nextCursor?: string | null };
 export type Reply = { ok: boolean; status: number; data: any; error: string; cookie: string | null };
